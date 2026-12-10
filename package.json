@@ -1,0 +1,12 @@
+{
+  "name": "sayi-avi-tiktok-bulut-sunucu",
+  "version": "1.0.0",
+  "description": "Sayı Avı için çoklu yayıncı otomatik TikTok Live dinleme sunucusu",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "tiktok-live-connector": "^1.2.3"
+  }
+}
