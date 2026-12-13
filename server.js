@@ -1006,8 +1006,7 @@ async function geminiCanliDestekYanitUret(userMessage, history = [], context = {
     `Mağaza Bakiyesi: ${Number(ctx.bakiye || 0)}p | Seri Kalkanı: ${Number(ctx.kalkan || 0)} | Kalkan Koruma (Zırh): ${Number(ctx.kalkanKoruma || 0)}`,
     `Jokerler -> +2 Hak: ${Number(ctx.jokerHak || 0)}, Radar: ${Number(ctx.jokerRadar || 0)}, 2x Tur: ${Number(ctx.jokerCifte || 0)}`,
     ctx.destekciEtiket ? `Destekçi Durumu: ${String(ctx.destekciEtiket)}` : ""
-  ].filter(Boolean).join("
-");
+  ].filter(Boolean).join("\n");
 
   const contents = [];
   if (Array.isArray(history)) {
@@ -1029,32 +1028,49 @@ ${oyuncuOzet}
 ${String(userMessage || "").slice(0, 400)}` }]
   });
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: SAYI_AVI_AI_SYSTEM_PROMPT }]
-      },
-      contents,
-      generationConfig: {
-        temperature: 0.45,
-        maxOutputTokens: 420
-      }
-    })
-  });
+  const modeller = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"];
+  let json = null;
+  let sonHataDetay = "";
 
-  if (!res.ok) {
-    const errTxt = await res.text().catch(() => "");
-    console.warn("[Gemini API Hatası]", res.status, errTxt.slice(0, 220));
-    return {
-      ok: false,
-      reply: "⚠️ Yapay zeka servisi şu an yoğun veya yanıt veremedi. Birkaç saniye sonra tekrar deneyebilir ya da Öneri & Şikayet kutusundan yazabilirsin. [ONERI_YONLENDIR]"
-    };
+  for (const modelAdi of modeller) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelAdi}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: SAYI_AVI_AI_SYSTEM_PROMPT }]
+          },
+          contents,
+          generationConfig: {
+            temperature: 0.45,
+            maxOutputTokens: 420
+          }
+        })
+      });
+
+      if (res.ok) {
+        json = await res.json();
+        break;
+      }
+      const errTxt = await res.text().catch(() => "");
+      sonHataDetay = `HTTP ${res.status} (${modelAdi})`;
+      console.warn("[Gemini API Hatası]", sonHataDetay, errTxt.slice(0, 200));
+      // If API key itself is invalid (400/403), don't retry other models
+      if (res.status === 400 || res.status === 403) break;
+    } catch (netErr) {
+      sonHataDetay = netErr.message || "Ağ hatası";
+    }
   }
 
-  const json = await res.json();
+  if (!json) {
+    return {
+      ok: false,
+      errorDetail: sonHataDetay,
+      reply: "⚠️ Yapay zeka servisi şu an yanıt veremedi (API anahtarı veya kota kontrol edilmeli). Acil konular için aşağıdan admine mesaj iletebilirsin. [ONERI_YONLENDIR]"
+    };
+  }
   const cand = json && Array.isArray(json.candidates) && json.candidates[0];
   const parts = cand && cand.content && Array.isArray(cand.content.parts) ? cand.content.parts : [];
   const replyText = parts.map(p => p.text || "").join("").trim();
