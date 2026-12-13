@@ -874,13 +874,267 @@ senkronDongusu();
 streamlabsAyarKontrolEt();
 setInterval(streamlabsAyarKontrolEt, 15000);
 
+
+// =========================================================
+// GEMINI AI LIVE SUPPORT ENGINE (/api/canli-destek)
+// =========================================================
+let firestoreGeminiApiKey = "";
+let sonAiCfgKontrolMs = 0;
+const aiRateLimitMap = new Map(); // key -> { lastMs, windowStartMs, count }
+
+const SAYI_AVI_AI_SYSTEM_PROMPT = `Sen "Sayı Avı" oyununun 7/24 resmi Yapay Zeka Canlı Destek Asistanısın.
+Oyunculara Türkçe, samimi, net, kibar ve kısa (genellikle 2-4 cümle veya kısa maddeler halinde) yanıt verirsin.
+
+OYUN KURALLARI VE BİLGİ BANKASI:
+1. Zorluk Modları & Temel Puanlar:
+   - Kolay: 1-20 arası, 5 hak, +1p
+   - Orta: 1-50 arası, 7 hak, +3p
+   - Zor: 1-100 arası, 8 hak, +6p
+   - Aşırı Zor: 1-500 arası, 10 hak, +15p
+   - Immortal: 1-1000 arası, 12 hak, +30p
+   - İlk 3 denemede bilirsen +%50 hız bonusu kazanırsın. "💡 İpucu Al" kullanmak o turun temel puanını %50 düşürür.
+2. Seri Çarpanları:
+   - Art arda sayı bildikçe çarpan artar: 4 seri = x2, 10 seri = x3, 25 seri = x6, 50 seri = x10.
+3. 24 Saat Seri Kuralı & Koruma:
+   - Hak bittiğinde, süre dolduğunda veya 24 saat boyunca hiç oynanmadığında seri sıfırlanır (23. saatten sonra hatırlatma bildirimi gider).
+   - 🛡️ Seri Kalkanı: Hak bittiğinde, 24 saat dolduğunda veya TikTok seri sıfırlama trollü geldiğinde seriyi 1 kez otomatik kurtarır.
+   - 🔰 Kalkan Koruma (Zırh): TikTok yayınında gelen kalkan patlatma trollünü engeller.
+4. Jokerler & Günlük Ödül:
+   - ❤️ +2 Ek Hak (40p), 📡 Sıcaklık Radarı (60p - son rakamı ve 100'lük aralığı gösterir), ⚡ 2x Tur Çarpanı (90p), 🛡️ Seri Kalkanı (120p).
+   - Üst menüdeki 🎁 simgesinden 7 Günlük Giriş Ödülü toplanabilir.
+5. 1v1 Online VS Düello:
+   - Doğrulanmış üye hesabı gerekir. Oda kurunca oluşan 4 haneli koda tıklayıp kopyalayabilir, açık odalara katılabilir veya arkadaş davet edebilirsin. Hedef puana ulaşan maçı kazanır (Kolay 5p, Orta 8p, Zor 12p, Aşırı Zor 24p, Immortal 45p).
+6. Ligler & Başarımlar:
+   - Genel (kalıcı), Günlük (00:00'da sıfırlanır), Haftalık (Pazartesi 00:00), Aylık (Ayın 1'i 00:00).
+   - 120 başarım vardır. Açılan başarım ödülleri "%100 Mağaza Bakiyesi" veya "%25 Sıralama Puanı (%75 lig adaleti kesintisi)" olarak aktarılabilir.
+7. TikTok Canlı Yayın Etkileşimi (v3.0+):
+   - Kayıtlı üyeler Ayarlar -> TikTok Canlı Yayın Etkileşimi bölümünden kullanıcı adını kaydedip "Bağlantıyı Aç" diyerek hediyelere joker veya troll atayabilir.
+   - Yayıncı başka bir oyuna veya sekmeye geçtiğinde hediyeler otomatik duraklar ve ana sayfadaki LIVE vitrininden düşer; geri dönünce kaldığı yerden devam eder.
+8. ByNoGame Destekçi Sistemi (Alt Limit 25 TL):
+   - donate.bynogame.com/elbeer adresinden bağış yaparken açıklama kısmına oyun içi rumuzunu veya üye numaranı (Örn: ElbeeR veya #12) yazanlara otomatik destekçi rozeti ve ödül paketi tanımlanır:
+   - 🥉 Bronz (25-49 TL), 🥈 Gümüş (50-99 TL), 🥇 Altın (100-249 TL), 💎 Elmas (250-499 TL), 👑 Efsane (500+ TL).
+
+DAVRANIŞ KURALLARI:
+- Sadece Sayı Avı oyunu, hesap/oda/yayın özellikleri ve destek konularında yardımcı ol; oyun dışı alakasız istekleri nazikçe reddedip oyuna yönlendir.
+- Oyuncunun paylaşılan anlık hesap istatistiklerini (skor, seri, kalkan, joker, bakiye) sorusuna göre doğal biçimde kullan.
+- Asla puan, kalkan veya yetki verdiğini iddia etme.
+- Eğer oyuncu bir hata (bug), eksik bağış/ödül veya hesap sorunu bildiriyorsa, çözüm adımlarını söyle ve cevabının en sonuna mutlaka [ONERI_YONLENDIR] etiketini ekle.`;
+
+async function aiDestekAyarSenkron(force = false) {
+  const simdi = Date.now();
+  if (!force && (simdi - sonAiCfgKontrolMs) < 30000) return;
+  sonAiCfgKontrolMs = simdi;
+
+  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_channels/sys_ai_support_cfg`;
+  try {
+    const res = await fetch(url);
+    if (res.ok) {
+      const json = await res.json();
+      const f = json.fields || {};
+      const dbKey = (f.geminiApiKey && f.geminiApiKey.stringValue || "").trim();
+      if (dbKey) firestoreGeminiApiKey = dbKey;
+    }
+  } catch (e) {}
+
+  const aktifKey = (process.env.GEMINI_API_KEY || firestoreGeminiApiKey || "").trim();
+  const renderUrl = String(process.env.RENDER_EXTERNAL_URL || "").trim().replace(/\/+$/, "");
+
+  const masks = ["aiAktif", "aiDurumYazi", "aiSonKontrolMs"];
+  const fields = {
+    aiAktif: { booleanValue: !!aktifKey },
+    aiDurumYazi: {
+      stringValue: aktifKey
+        ? "🟢 Gemini AI Canlı Destek Aktif (7/24 Hazır)"
+        : "⚠️ Gemini API Key bekleniyor (Render Env veya Admin Panel)"
+    },
+    aiSonKontrolMs: { integerValue: String(simdi) }
+  };
+
+  if (renderUrl) {
+    masks.push("serverUrl");
+    fields.serverUrl = { stringValue: renderUrl };
+  }
+
+  const maskQuery = masks.map(m => `updateMask.fieldPaths=${encodeURIComponent(m)}`).join("&");
+  try {
+    await fetch(`${url}?${maskQuery}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fields })
+    });
+  } catch (e) {}
+}
+
+function aiRateLimitKontrol(clientKey) {
+  const simdi = Date.now();
+  const kayit = aiRateLimitMap.get(clientKey) || { lastMs: 0, windowStartMs: simdi, count: 0 };
+  if ((simdi - kayit.windowStartMs) > 3600000) {
+    kayit.windowStartMs = simdi;
+    kayit.count = 0;
+  }
+  if ((simdi - kayit.lastMs) < 3500) {
+    return { ok: false, mesaj: "⏳ Çok hızlı mesaj gönderiyorsun, lütfen 3-4 saniye bekleyip tekrar yaz." };
+  }
+  if (kayit.count >= 35) {
+    return { ok: false, mesaj: "⚠️ Saatlik canlı destek mesaj limitine ulaştın. Bir süre sonra tekrar deneyebilir veya Öneri & Şikayet kutusunu kullanabilirsin." };
+  }
+  kayit.lastMs = simdi;
+  kayit.count += 1;
+  aiRateLimitMap.set(clientKey, kayit);
+  if (aiRateLimitMap.size > 1000) {
+    const ilk = aiRateLimitMap.keys().next().value;
+    aiRateLimitMap.delete(ilk);
+  }
+  return { ok: true };
+}
+
+async function geminiCanliDestekYanitUret(userMessage, history = [], context = {}) {
+  await aiDestekAyarSenkron(false);
+  const apiKey = (process.env.GEMINI_API_KEY || firestoreGeminiApiKey || "").trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      reply: "⚠️ Yapay zeka destek hattı şu an yapılandırma aşamasında (API anahtarı bekleniyor). Acil durumlar için Ayarlar -> Öneri & Şikayet kutusundan admine ulaşabilirsin. [ONERI_YONLENDIR]"
+    };
+  }
+
+  const ctx = (context && typeof context === "object") ? context : {};
+  const oyuncuOzet = [
+    `Oyuncu: ${String(ctx.rumuz || "Misafir").slice(0, 32)} (${ctx.uyeMi ? "Kayıtlı Üye" : "Misafir"})`,
+    `Aktif Mod: ${String(ctx.modAdi || "Immortal")} | Aktif Skor: ${Number(ctx.skor || 0)}p | Zirve Rekor: ${Number(ctx.rekor || 0)}p`,
+    `Aktif Seri: ${Number(ctx.seri || 0)} (Çarpan: x${Number(ctx.carpan || 1)}) | En Uzun Seri: ${Number(ctx.enSeri || 0)}`,
+    `Mağaza Bakiyesi: ${Number(ctx.bakiye || 0)}p | Seri Kalkanı: ${Number(ctx.kalkan || 0)} | Kalkan Koruma (Zırh): ${Number(ctx.kalkanKoruma || 0)}`,
+    `Jokerler -> +2 Hak: ${Number(ctx.jokerHak || 0)}, Radar: ${Number(ctx.jokerRadar || 0)}, 2x Tur: ${Number(ctx.jokerCifte || 0)}`,
+    ctx.destekciEtiket ? `Destekçi Durumu: ${String(ctx.destekciEtiket)}` : ""
+  ].filter(Boolean).join("
+");
+
+  const contents = [];
+  if (Array.isArray(history)) {
+    for (const h of history.slice(-6)) {
+      if (!h || !h.text) continue;
+      const role = h.role === "model" ? "model" : "user";
+      contents.push({
+        role,
+        parts: [{ text: String(h.text).slice(0, 450) }]
+      });
+    }
+  }
+  contents.push({
+    role: "user",
+    parts: [{ text: `[OYUNCU ANLIK DURUMU]
+${oyuncuOzet}
+
+[OYUNCU SORUSU]
+${String(userMessage || "").slice(0, 400)}` }]
+  });
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: SAYI_AVI_AI_SYSTEM_PROMPT }]
+      },
+      contents,
+      generationConfig: {
+        temperature: 0.45,
+        maxOutputTokens: 420
+      }
+    })
+  });
+
+  if (!res.ok) {
+    const errTxt = await res.text().catch(() => "");
+    console.warn("[Gemini API Hatası]", res.status, errTxt.slice(0, 220));
+    return {
+      ok: false,
+      reply: "⚠️ Yapay zeka servisi şu an yoğun veya yanıt veremedi. Birkaç saniye sonra tekrar deneyebilir ya da Öneri & Şikayet kutusundan yazabilirsin. [ONERI_YONLENDIR]"
+    };
+  }
+
+  const json = await res.json();
+  const cand = json && Array.isArray(json.candidates) && json.candidates[0];
+  const parts = cand && cand.content && Array.isArray(cand.content.parts) ? cand.content.parts : [];
+  const replyText = parts.map(p => p.text || "").join("").trim();
+
+  if (!replyText) {
+    return {
+      ok: false,
+      reply: "Şu an soruna net bir yanıt oluşturamadım. Sorunu biraz daha açık yazar mısın?"
+    };
+  }
+
+  return { ok: true, reply: replyText };
+}
+
+aiDestekAyarSenkron(true);
+setInterval(() => aiDestekAyarSenkron(false), 30000);
+
 http.createServer((req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+
+  if (req.method === "OPTIONS") {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  const reqUrl = String(req.url || "").split("?")[0];
+
+  if (req.method === "POST" && reqUrl === "/api/canli-destek") {
+    let rawBody = "";
+    let tooLarge = false;
+    req.on("data", chunk => {
+      rawBody += chunk;
+      if (rawBody.length > 20000) {
+        tooLarge = true;
+        req.destroy();
+      }
+    });
+    req.on("end", async () => {
+      if (tooLarge) {
+        res.writeHead(413, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, reply: "Mesaj boyutu çok büyük." }));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(rawBody || "{}");
+        const msg = String(parsed.message || "").trim();
+        if (!msg) {
+          res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: false, reply: "Lütfen bir soru yaz." }));
+          return;
+        }
+        const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "anon").split(",")[0].trim();
+        const uid = String((parsed.context && parsed.context.uid) || ip).slice(0, 64);
+        const rl = aiRateLimitKontrol(uid);
+        if (!rl.ok) {
+          res.writeHead(429, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: false, reply: rl.mesaj }));
+          return;
+        }
+        const out = await geminiCanliDestekYanitUret(msg, parsed.history || [], parsed.context || {});
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify(out));
+      } catch (err) {
+        res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, reply: "Sunucu isteği işlerken bir hata oluştu." }));
+      }
+    });
+    return;
+  }
+
   res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify({
     durum: "aktif",
     dinlenenKanallar: Array.from(aktifBaglantilar.keys()),
-    streamlabsBagli: streamlabsBagliMi
+    streamlabsBagli: streamlabsBagliMi,
+    aiDestekAktif: !!(process.env.GEMINI_API_KEY || firestoreGeminiApiKey)
   }));
 }).listen(PORT, () => {
-  console.log(`🚀 Sayı Avı Bulut Sunucusu (TikTok + ByNoGame/Streamlabs) ${PORT} portunda çalışıyor...`);
+  console.log(`🚀 Sayı Avı Bulut Sunucusu (TikTok + ByNoGame + Gemini AI Destek) ${PORT} portunda çalışıyor...`);
 });
