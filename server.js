@@ -24,41 +24,163 @@ let aktifStreamlabsToken = "";
 let streamlabsBagliMi = false;
 const islenenBagisIdSet = new Set();
 
-// Reasonable cosmetic reward pool (first 25 tiers so rewards stay balanced & fun)
-const BAGIS_KOZMETIK_HAVUZU = [
-  { tur: "cerceve", id: "gold", ad: "Altın Alev Çerçevesi" },
-  { tur: "cerceve", id: "neon-purple", ad: "Neon Mor Çerçevesi" },
-  { tur: "cerceve", id: "emerald", ad: "Zümrüt Aura Çerçevesi" },
-  { tur: "cerceve", id: "frame_006", ad: "Güneş Patlaması Halkası" },
-  { tur: "cerceve", id: "frame_007", ad: "Sakura Pembesi Halkası" },
-  { tur: "cerceve", id: "frame_008", ad: "Derin Okyanus Halkası" },
-  { tur: "cerceve", id: "frame_010", ad: "Kozmik Nebula Halkası" },
-  { tur: "cerceve", id: "frame_012", ad: "Yakut Ateşi Halkası" },
-  { tur: "isim", id: "cyan", ad: "Buz Mavisi İsim Rengi" },
-  { tur: "isim", id: "gold", ad: "Altın Sarısı İsim Rengi" },
-  { tur: "isim", id: "emerald", ad: "Zümrüt Yeşili İsim Rengi" },
-  { tur: "isim", id: "rose", ad: "Immortal Kızıl İsim Rengi" },
-  { tur: "isim", id: "name_007", ad: "Safir Kristal Parıltısı" },
-  { tur: "isim", id: "name_008", ad: "Kraliyet Altını Parıltısı" },
-  { tur: "isim", id: "name_013", ad: "Kutup Işığı Parıltısı" },
-  { tur: "unvan", id: "title_002", ad: "🎯 Keskin Avcı Unvanı" },
-  { tur: "unvan", id: "title_004", ad: "🎯 Korkusuz Avcı Unvanı" },
-  { tur: "unvan", id: "title_005", ad: "🎯 Efsane Avcı Unvanı" },
-  { tur: "unvan", id: "title_009", ad: "🎯 Altın Avcı Unvanı" },
-  { tur: "unvan", id: "title_010", ad: "🎯 Elmas Avcı Unvanı" },
-  { tur: "tema", id: "theme_002", ad: "Güneş Patlaması Arenası" },
-  { tur: "tema", id: "theme_004", ad: "Ejderha Nefesi Arenası" },
-  { tur: "tema", id: "theme_005", ad: "Buzul Mavisi Arenası" },
-  { tur: "efekt", id: "fx_002", ad: "Zümrüt Ormanı Patlaması" },
-  { tur: "efekt", id: "fx_004", ad: "Kozmik Nebula Patlaması" },
-  { tur: "efekt", id: "fx_008", ad: "Kraliyet Altını Patlaması" }
-];
+const BAGIS_MIN_LIMIT_TL = 25;
+
+// Tiered cosmetic reward pools (balanced by donation amount)
+const BAGIS_KOZMETIK_HAVUZLARI = {
+  1: [ // 25 - 49 TL (Bronz Destekçi: 120p - 600p)
+    { tur: "cerceve", id: "gold", ad: "Altın Alev Çerçevesi" },
+    { tur: "cerceve", id: "neon-purple", ad: "Neon Mor Çerçevesi" },
+    { tur: "cerceve", id: "emerald", ad: "Zümrüt Aura Çerçevesi" },
+    { tur: "cerceve", id: "frame_006", ad: "Güneş Patlaması Halkası" },
+    { tur: "isim", id: "cyan", ad: "Buz Mavisi İsim Rengi" },
+    { tur: "isim", id: "gold", ad: "Altın Sarısı İsim Rengi" },
+    { tur: "isim", id: "emerald", ad: "Zümrüt Yeşili İsim Rengi" },
+    { tur: "isim", id: "rose", ad: "Immortal Kızıl İsim Rengi" },
+    { tur: "unvan", id: "title_002", ad: "🎯 Keskin Avcı Unvanı" },
+    { tur: "unvan", id: "title_004", ad: "🎯 Korkusuz Avcı Unvanı" },
+    { tur: "unvan", id: "title_005", ad: "🎯 Efsane Avcı Unvanı" },
+    { tur: "tema", id: "theme_002", ad: "Güneş Patlaması Arenası" },
+    { tur: "tema", id: "theme_004", ad: "Ejderha Nefesi Arenası" },
+    { tur: "tema", id: "theme_005", ad: "Buzul Mavisi Arenası" },
+    { tur: "efekt", id: "fx_002", ad: "Zümrüt Ormanı Patlaması" },
+    { tur: "efekt", id: "fx_004", ad: "Kozmik Nebula Patlaması" }
+  ],
+  2: [ // 50 - 99 TL (Gümüş Destekçi: 700p - 2.250p)
+    { tur: "cerceve", id: "immortal-fire", ad: "Immortal Kızılı Çerçevesi" },
+    { tur: "cerceve", id: "frame_008", ad: "Derin Okyanus Halkası" },
+    { tur: "cerceve", id: "frame_010", ad: "Kozmik Nebula Halkası" },
+    { tur: "cerceve", id: "frame_012", ad: "Yakut Ateşi Halkası" },
+    { tur: "cerceve", id: "frame_016", ad: "Ejderha Nefesi Halkası" },
+    { tur: "isim", id: "rainbow", ad: "Neon Gökkuşağı İsim Rengi" },
+    { tur: "isim", id: "name_008", ad: "Kraliyet Altını Parıltısı" },
+    { tur: "isim", id: "name_013", ad: "Kutup Işığı Parıltısı" },
+    { tur: "isim", id: "name_016", ad: "Güneş Patlaması Parıltısı" },
+    { tur: "unvan", id: "title_009", ad: "🎯 Altın Avcı Unvanı" },
+    { tur: "unvan", id: "title_010", ad: "🎯 Elmas Avcı Unvanı" },
+    { tur: "unvan", id: "title_014", ad: "🎯 Kraliyet Avcı Unvanı" },
+    { tur: "tema", id: "theme_008", ad: "Ejderha Nefesi Arenası #8" },
+    { tur: "tema", id: "theme_012", ad: "Ejderha Nefesi Arenası #12" },
+    { tur: "efekt", id: "fx_008", ad: "Kraliyet Altını Patlaması" },
+    { tur: "efekt", id: "fx_014", ad: "Anka Külleri Patlaması" }
+  ],
+  3: [ // 100 - 249 TL (Altın Destekçi: 2.500p - 6.500p)
+    { tur: "cerceve", id: "frame_022", ad: "Kraliyet Altını Aurası" },
+    { tur: "cerceve", id: "frame_025", ad: "Volkanik Kızıl Aurası" },
+    { tur: "cerceve", id: "frame_030", ad: "Kozmik Nebula Aurası" },
+    { tur: "cerceve", id: "frame_035", ad: "Gece Yarısı Aurası" },
+    { tur: "isim", id: "name_024", ad: "Kozmik Nebula Işıltısı" },
+    { tur: "isim", id: "name_028", ad: "Kraliyet Altını Işıltısı" },
+    { tur: "isim", id: "name_034", ad: "Anka Külleri Işıltısı" },
+    { tur: "unvan", id: "title_025", ad: "🔮 Efsane Tahminci Unvanı" },
+    { tur: "unvan", id: "title_030", ad: "🔮 Elmas Tahminci Unvanı" },
+    { tur: "unvan", id: "title_034", ad: "🔮 Kraliyet Tahminci Unvanı" },
+    { tur: "tema", id: "theme_022", ad: "Güneş Patlaması Tapınağı" },
+    { tur: "tema", id: "theme_028", ad: "Ejderha Nefesi Tapınağı" },
+    { tur: "efekt", id: "fx_024", ad: "Kozmik Nebula Yağmuru" },
+    { tur: "efekt", id: "fx_028", ad: "Kraliyet Altını Yağmuru" }
+  ],
+  4: [ // 250 - 499 TL (Elmas Destekçi: 7.000p - 14.000p)
+    { tur: "cerceve", id: "frame_036", ad: "Ejderha Nefesi Aurası" },
+    { tur: "cerceve", id: "frame_042", ad: "Kraliyet Altını Kalkanı" },
+    { tur: "cerceve", id: "frame_050", ad: "Kozmik Nebula Kalkanı" },
+    { tur: "isim", id: "name_044", ad: "Kozmik Nebula Dalgası" },
+    { tur: "isim", id: "name_048", ad: "Kraliyet Altını Dalgası" },
+    { tur: "unvan", id: "title_045", ad: "🧠 Efsane Stratejist Unvanı" },
+    { tur: "unvan", id: "title_050", ad: "🧠 Elmas Stratejist Unvanı" },
+    { tur: "tema", id: "theme_044", ad: "Ejderha Nefesi Matrisi" },
+    { tur: "tema", id: "theme_050", ad: "Güneş Patlaması Matrisi" },
+    { tur: "efekt", id: "fx_044", ad: "Kozmik Nebula Fırtınası" },
+    { tur: "efekt", id: "fx_048", ad: "Kraliyet Altını Fırtınası" }
+  ],
+  5: [ // 500+ TL (Efsane Destekçi: 14.500p - 25.000p)
+    { tur: "cerceve", id: "frame_062", ad: "Kraliyet Altını Tac'ı" },
+    { tur: "cerceve", id: "frame_066", ad: "Güneş Patlaması Tac'ı" },
+    { tur: "cerceve", id: "frame_070", ad: "Kozmik Nebula Tac'ı" },
+    { tur: "isim", id: "name_064", ad: "Kozmik Nebula Alevi" },
+    { tur: "isim", id: "name_068", ad: "Kraliyet Altını Alevi" },
+    { tur: "unvan", id: "title_065", ad: "🏆 Efsane Şampiyon Unvanı" },
+    { tur: "unvan", id: "title_070", ad: "🏆 Elmas Şampiyon Unvanı" },
+    { tur: "tema", id: "theme_064", ad: "Ejderha Nefesi Kalesi" },
+    { tur: "tema", id: "theme_068", ad: "Ejderha Nefesi Kalesi #68" },
+    { tur: "efekt", id: "fx_064", ad: "Kozmik Nebula Şöleni" },
+    { tur: "efekt", id: "fx_068", ad: "Kraliyet Altını Şöleni" }
+  ]
+};
 
 const BAGIS_JOKER_HAVUZU = [
   { id: "ek_hak", ad: "❤️ +2 Ek Tahmin Hakkı" },
   { id: "radar", ad: "📡 Sıcaklık Radarı" },
   { id: "cifte", ad: "⚡ 2x Tur Çarpanı" }
 ];
+
+function bagisKademeBelirle(tutarTL) {
+  const t = Number(tutarTL || 0);
+  if (t >= 500) {
+    return {
+      kademe: 5,
+      rozetAd: "👑 Efsane Destekçi",
+      puan: 4500,
+      kalkan: 8,
+      kozAdet: 3,
+      jokerHerBiri: 3,
+      yedekKozBonus: 3000
+    };
+  }
+  if (t >= 250) {
+    return {
+      kademe: 4,
+      rozetAd: "💎 Elmas Destekçi",
+      puan: 2000,
+      kalkan: 5,
+      kozAdet: 2,
+      jokerHerBiri: 2,
+      yedekKozBonus: 1500
+    };
+  }
+  if (t >= 100) {
+    return {
+      kademe: 3,
+      rozetAd: "🥇 Altın Destekçi",
+      puan: 800,
+      kalkan: 3,
+      kozAdet: 2,
+      jokerHerBiri: 1,
+      yedekKozBonus: 750
+    };
+  }
+  if (t >= 50) {
+    return {
+      kademe: 2,
+      rozetAd: "🥈 Gümüş Destekçi",
+      puan: 350,
+      kalkan: 2,
+      kozAdet: 1,
+      jokerHerBiri: 0,
+      jokerAdet: 2,
+      yedekKozBonus: 350
+    };
+  }
+  return {
+    kademe: 1,
+    rozetAd: "🥉 Bronz Destekçi",
+    puan: 150,
+    kalkan: 1,
+    kozAdet: 1,
+    jokerHerBiri: 0,
+    jokerAdet: 1,
+    yedekKozBonus: 150
+  };
+}
+
+function rastgeleBenzersizSec(arr, adet) {
+  const kopya = [...arr];
+  for (let i = kopya.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [kopya[i], kopya[j]] = [kopya[j], kopya[i]];
+  }
+  return kopya.slice(0, Math.min(adet, kopya.length));
+}
 
 function trNormalize(str) {
   return String(str || "")
@@ -75,14 +197,25 @@ function trNormalize(str) {
 }
 
 function makulBagisPaketiOlustur(donorName, amount, currency, message) {
-  const tutar = Math.max(1, Number(amount || 10));
-  // Reasonable balanced store points (200p - 350p)
-  let puan = 200;
-  if (tutar >= 100) puan = 350;
-  else if (tutar >= 50) puan = 250;
+  const tutar = Math.max(BAGIS_MIN_LIMIT_TL, Number(amount || BAGIS_MIN_LIMIT_TL));
+  const cfg = bagisKademeBelirle(tutar);
+  const havuz = BAGIS_KOZMETIK_HAVUZLARI[cfg.kademe] || BAGIS_KOZMETIK_HAVUZLARI[1];
+  const secilenKozlar = rastgeleBenzersizSec(havuz, cfg.kozAdet);
+  const ilkKoz = secilenKozlar[0] || { tur: "cerceve", id: "gold", ad: "Altın Alev Çerçevesi" };
 
-  const koz = BAGIS_KOZMETIK_HAVUZU[Math.floor(Math.random() * BAGIS_KOZMETIK_HAVUZU.length)];
-  const jok = BAGIS_JOKER_HAVUZU[Math.floor(Math.random() * BAGIS_JOKER_HAVUZU.length)];
+  const jokerList = [];
+  if (cfg.jokerHerBiri > 0) {
+    for (const j of BAGIS_JOKER_HAVUZU) {
+      jokerList.push({ id: j.id, ad: j.ad, adet: cfg.jokerHerBiri });
+    }
+  } else {
+    const secilenJokerler = rastgeleBenzersizSec(BAGIS_JOKER_HAVUZU, cfg.jokerAdet || 1);
+    for (const j of secilenJokerler) {
+      jokerList.push({ id: j.id, ad: j.ad, adet: 1 });
+    }
+  }
+  const ilkJok = jokerList[0] || { id: "ek_hak", ad: "❤️ +2 Ek Tahmin Hakkı", adet: 1 };
+  const toplamJokerSayi = jokerList.reduce((acc, x) => acc + Number(x.adet || 1), 0);
 
   return {
     odulId: "bng_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
@@ -90,13 +223,18 @@ function makulBagisPaketiOlustur(donorName, amount, currency, message) {
     amount: tutar,
     currency: String(currency || "TRY").slice(0, 8),
     message: String(message || "").slice(0, 140),
-    puan,
-    kalkan: 1,
-    jokerId: jok.id,
-    jokerAd: jok.ad,
-    kozTur: koz.tur,
-    kozId: koz.id,
-    kozAd: koz.ad,
+    kademe: cfg.kademe,
+    rozetAd: cfg.rozetAd,
+    puan: cfg.puan,
+    kalkan: cfg.kalkan,
+    yedekKozBonus: cfg.yedekKozBonus,
+    jokerId: ilkJok.id,
+    jokerAd: toplamJokerSayi > 1 ? `🃏 +${toplamJokerSayi} Joker Paketi` : ilkJok.ad,
+    jokerList,
+    kozTur: ilkKoz.tur,
+    kozId: ilkKoz.id,
+    kozAd: ilkKoz.ad,
+    kozList: secilenKozlar,
     createdAtMs: Date.now()
   };
 }
@@ -155,15 +293,17 @@ async function hedefOyuncuBul(message, donorName) {
       const f = d.fields || {};
       const rumuz = (f.rumuz && f.rumuz.stringValue) || "";
       const uyeNo = Number((f.uyeNo && f.uyeNo.integerValue) || 0);
+      const destekciKademe = Number((f.destekciKademe && f.destekciKademe.integerValue) || 0);
+      const toplamBagisTL = Number((f.toplamBagisTL && f.toplamBagisTL.integerValue) || 0);
       const bekleyenBagisOdulJson = (f.bekleyenBagisOdulJson && f.bekleyenBagisOdulJson.stringValue) || "[]";
-      return { uid, rumuz, uyeNo, bekleyenBagisOdulJson };
+      return { uid, rumuz, uyeNo, destekciKademe, toplamBagisTL, bekleyenBagisOdulJson };
     }).filter(x => x.uid && x.rumuz);
 
     const adayMetinler = [String(message || ""), String(donorName || "")].filter(Boolean);
 
     for (const metin of adayMetinler) {
       // 1) Check #uyeNo tag first (e.g., #1, #12)
-      const noEslesme = metin.match(/#(\d{1,6})\b/);
+      const noEslesme = metin.match(/#(\d{1,6})/);
       if (noEslesme) {
         const hedefNo = parseInt(noEslesme[1], 10);
         const byNo = oyuncular.find(o => o.uyeNo === hedefNo);
@@ -188,12 +328,27 @@ async function hedefOyuncuBul(message, donorName) {
 }
 
 async function bynogameBagisIsle(donorName, amount, currency, message) {
-  const oyuncu = await hedefOyuncuBul(message, donorName);
-  if (!oyuncu) {
-    console.log(`⚠️ [ByNoGame Bağış] Eşleşen oyuncu bulunamadı -> Gönderen: ${donorName} | Tutar: ${amount} ${currency} | Not: "${message}"`);
+  const tutarSayi = Number(amount || 0);
+  if (tutarSayi < BAGIS_MIN_LIMIT_TL) {
+    console.log(`⚠️ [ByNoGame Bağış] Alt limit (${BAGIS_MIN_LIMIT_TL} TL) altında bağış reddedildi -> Gönderen: ${donorName} | Tutar: ${tutarSayi} ${currency}`);
     await bagisLogFirestoreYaz({
       donorName,
-      amount,
+      amount: tutarSayi,
+      currency,
+      message,
+      eslesenUid: "",
+      eslesenRumuz: `Alt Limit Altı (<${BAGIS_MIN_LIMIT_TL} TL)`,
+      paketOzet: "Ödül tanımlanmadı"
+    });
+    return;
+  }
+
+  const oyuncu = await hedefOyuncuBul(message, donorName);
+  if (!oyuncu) {
+    console.log(`⚠️ [ByNoGame Bağış] Eşleşen oyuncu bulunamadı -> Gönderen: ${donorName} | Tutar: ${tutarSayi} ${currency} | Not: "${message}"`);
+    await bagisLogFirestoreYaz({
+      donorName,
+      amount: tutarSayi,
       currency,
       message,
       eslesenUid: "",
@@ -203,7 +358,15 @@ async function bynogameBagisIsle(donorName, amount, currency, message) {
     return;
   }
 
-  const paket = makulBagisPaketiOlustur(donorName, amount, currency, message);
+  const paket = makulBagisPaketiOlustur(donorName, tutarSayi, currency, message);
+  const yeniToplamBagis = Math.max(0, Number(oyuncu.toplamBagisTL || 0)) + Math.round(tutarSayi);
+  const toplamKademeCfg = bagisKademeBelirle(yeniToplamBagis);
+  const nihaiKademe = Math.max(Number(oyuncu.destekciKademe || 0), paket.kademe, toplamKademeCfg.kademe);
+  paket.nihaiKademe = nihaiKademe;
+  paket.nihaiRozetAd = bagisKademeBelirle(
+    nihaiKademe === 5 ? 500 : (nihaiKademe === 4 ? 250 : (nihaiKademe === 3 ? 100 : (nihaiKademe === 2 ? 50 : 25)))
+  ).rozetAd;
+
   let mevcutListe = [];
   try {
     const parsed = JSON.parse(oyuncu.bekleyenBagisOdulJson || "[]");
@@ -211,10 +374,12 @@ async function bynogameBagisIsle(donorName, amount, currency, message) {
   } catch (e) {}
   mevcutListe.push(paket);
 
-  const patchUrl = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/leaderboard/${encodeURIComponent(oyuncu.uid)}?updateMask.fieldPaths=destekci&updateMask.fieldPaths=bekleyenBagisOdulJson&updateMask.fieldPaths=sonBagisMs`;
+  const patchUrl = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/leaderboard/${encodeURIComponent(oyuncu.uid)}?updateMask.fieldPaths=destekci&updateMask.fieldPaths=destekciKademe&updateMask.fieldPaths=toplamBagisTL&updateMask.fieldPaths=bekleyenBagisOdulJson&updateMask.fieldPaths=sonBagisMs`;
   const body = {
     fields: {
       destekci: { booleanValue: true },
+      destekciKademe: { integerValue: String(nihaiKademe) },
+      toplamBagisTL: { integerValue: String(yeniToplamBagis) },
       bekleyenBagisOdulJson: { stringValue: JSON.stringify(mevcutListe.slice(-10)) },
       sonBagisMs: { integerValue: String(Date.now()) }
     }
@@ -226,12 +391,13 @@ async function bynogameBagisIsle(donorName, amount, currency, message) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body)
     });
-    const paketOzet = `👑 Destekçi + ${paket.kozAd} + +${paket.puan}p + 🛡️1 + ${paket.jokerAd}`;
+    const kozAdlari = (paket.kozList || []).map(k => k.ad).join(" + ");
+    const paketOzet = `${paket.nihaiRozetAd} + ${kozAdlari} + +${paket.puan}p + 🛡️${paket.kalkan} + ${paket.jokerAd}`;
     if (res.ok) {
-      console.log(`🎉 [BYNOGAME -> ${oyuncu.rumuz}] ${amount} ${currency} bağış işlendi! Ödül: ${paketOzet}`);
+      console.log(`🎉 [BYNOGAME -> ${oyuncu.rumuz}] ${tutarSayi} ${currency} bağış işlendi! Ödül: ${paketOzet}`);
       await bagisLogFirestoreYaz({
         donorName,
-        amount,
+        amount: tutarSayi,
         currency,
         message,
         eslesenUid: oyuncu.uid,
@@ -444,10 +610,10 @@ async function firestoreAktifKanallariGetir() {
       const f = d.fields || {};
       const kanal = (f.kanal && f.kanal.stringValue || "").trim().toLowerCase();
       const aktif = !!(f.aktif && f.aktif.booleanValue);
-      const lastPingMs = Number(f.lastPingMs && f.lastPingMs.integerValue || 0);
-      // Keep listening for up to 12 hours after user enables connection, even if mobile browser is backgrounded while streaming
-      const maxIdleMs = 12 * 60 * 60 * 1000;
-      if (kanal && aktif && (lastPingMs === 0 || (simdi - lastPingMs) < maxIdleMs)) {
+      const oyundaAktifMi = !!(f.oyundaAktifMi && f.oyundaAktifMi.booleanValue);
+      const oyunGorunurPingMs = Number(f.oyunGorunurPingMs && f.oyunGorunurPingMs.integerValue || 0);
+      // Yayıncı doğrudan Sayı Avı oyununda aktifse dinle ve LIVE vitrininde göster (oyundan çıkınca duraklat)
+      if (kanal && aktif && oyundaAktifMi && oyunGorunurPingMs > 0 && (simdi - oyunGorunurPingMs) < 75000) {
         aktifler.push(kanal);
       }
     }
