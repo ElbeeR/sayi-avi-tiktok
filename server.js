@@ -445,7 +445,9 @@ async function firestoreAktifKanallariGetir() {
       const kanal = (f.kanal && f.kanal.stringValue || "").trim().toLowerCase();
       const aktif = !!(f.aktif && f.aktif.booleanValue);
       const lastPingMs = Number(f.lastPingMs && f.lastPingMs.integerValue || 0);
-      if (kanal && aktif && (simdi - lastPingMs) < 90000) {
+      // Keep listening for up to 12 hours after user enables connection, even if mobile browser is backgrounded while streaming
+      const maxIdleMs = 12 * 60 * 60 * 1000;
+      if (kanal && aktif && (lastPingMs === 0 || (simdi - lastPingMs) < maxIdleMs)) {
         aktifler.push(kanal);
       }
     }
@@ -481,12 +483,17 @@ async function hediyeOyunaGonder(kanal, sender, giftName, coins, giftPictureUrl 
   }
 }
 
-async function tiktokProfilBilgisiGetir(kanal, state = null) {
+async function tiktokCanliOdaBilgisiSorgula(kanal, state = null) {
+  let yayinda = false;
   let avatarUrl = "";
   let displayName = "";
 
+  // 1) Extract from WebcastPushConnection state if available
   try {
     const owner = (state && state.roomInfo && state.roomInfo.owner) || {};
+    if (state && (state.roomId || (state.roomInfo && state.roomInfo.id))) {
+      yayinda = true;
+    }
     avatarUrl =
       (owner.avatar_large && Array.isArray(owner.avatar_large.url_list) && owner.avatar_large.url_list[0]) ||
       (owner.avatar_medium && Array.isArray(owner.avatar_medium.url_list) && owner.avatar_medium.url_list[0]) ||
@@ -495,6 +502,37 @@ async function tiktokProfilBilgisiGetir(kanal, state = null) {
     displayName = String(owner.nickname || owner.display_id || "").trim();
   } catch (e) {}
 
+  // 2) Query TikTok's official live room API directly for reliable live status + avatar
+  try {
+    const apiUrl = `https://www.tiktok.com/api-live/user/room/?aid=1988&uniqueId=${encodeURIComponent(kanal)}&sourceType=54`;
+    const res = await fetch(apiUrl, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/plain, */*",
+        "Referer": `https://www.tiktok.com/@${encodeURIComponent(kanal)}/live`
+      }
+    });
+    if (res.ok) {
+      const json = await res.json();
+      const data = (json && json.data) || {};
+      const user = data.user || {};
+      const liveRoom = data.liveRoom || {};
+      const roomStatus = Number(liveRoom.status || 0);
+      const roomId = String(user.roomId || liveRoom.roomId || "");
+
+      if (roomStatus === 2 || (roomId && roomId !== "0" && roomStatus !== 4)) {
+        yayinda = true;
+      }
+      if (!avatarUrl) {
+        avatarUrl = String(user.avatarLarger || user.avatarMedium || user.avatarThumb || "").trim();
+      }
+      if (!displayName && user.nickname) {
+        displayName = String(user.nickname).trim();
+      }
+    }
+  } catch (e) {}
+
+  // 3) HTML fallback for avatar if still empty
   if (!avatarUrl) {
     try {
       const res = await fetch(`https://www.tiktok.com/@${encodeURIComponent(kanal)}`, {
@@ -524,6 +562,7 @@ async function tiktokProfilBilgisiGetir(kanal, state = null) {
   }
 
   return {
+    yayinda,
     avatarUrl: String(avatarUrl || ""),
     displayName: String(displayName || kanal)
   };
@@ -540,13 +579,13 @@ async function tiktokKanalCanliDurumYaz(kanal, yayindaMi, profil = null) {
   };
 
   if (profil && typeof profil === "object") {
-    if (profil.avatarUrl !== undefined) {
+    if (profil.avatarUrl) {
       masks.push("avatarUrl");
-      fields.avatarUrl = { stringValue: String(profil.avatarUrl || "") };
+      fields.avatarUrl = { stringValue: String(profil.avatarUrl) };
     }
-    if (profil.displayName !== undefined) {
+    if (profil.displayName) {
       masks.push("displayName");
-      fields.displayName = { stringValue: String(profil.displayName || temizKanal) };
+      fields.displayName = { stringValue: String(profil.displayName) };
     }
   }
 
@@ -564,16 +603,17 @@ async function tiktokKanalCanliDurumYaz(kanal, yayindaMi, profil = null) {
 function kanalaBaglan(kanal) {
   const mevcut = aktifBaglantilar.get(kanal);
   const simdi = Date.now();
-  if (mevcut && (mevcut.bagli || (simdi - mevcut.sonDenemeMs) < 20000)) return;
+  if (mevcut && (mevcut.bagli || (simdi - mevcut.sonDenemeMs) < 15000)) return;
 
   const conn = new WebcastPushConnection(kanal, { enableExtendedGiftInfo: true });
-  const kayit = { conn, bagli: false, sonDenemeMs: simdi };
+  const kayit = { conn, bagli: false, sonDenemeMs: simdi, sonProfilMs: 0 };
   aktifBaglantilar.set(kanal, kayit);
 
   conn.connect().then(async state => {
     kayit.bagli = true;
+    kayit.sonProfilMs = Date.now();
     console.log(`✅ [@${kanal}] TikTok yayınına otomatik bağlanıldı!`);
-    const profil = await tiktokProfilBilgisiGetir(kanal, state);
+    const profil = await tiktokCanliOdaBilgisiSorgula(kanal, state);
     await tiktokKanalCanliDurumYaz(kanal, true, profil);
 
     if ((Date.now() - sonKatalogSenkronMs) > 3600000 && typeof conn.fetchAvailableGifts === "function") {
@@ -586,8 +626,16 @@ function kanalaBaglan(kanal) {
     }
   }).catch(async err => {
     kayit.bagli = false;
-    await tiktokKanalCanliDurumYaz(kanal, false);
-    console.log(`⏳ [@${kanal}] Yayın bekleniyor (${err.message})`);
+    // Fallback check via TikTok API in case WebSocket handshake was rate-limited
+    const kontrol = await tiktokCanliOdaBilgisiSorgula(kanal, null);
+    if (kontrol.yayinda) {
+      kayit.sonProfilMs = Date.now();
+      await tiktokKanalCanliDurumYaz(kanal, true, kontrol);
+      console.log(`📡 [@${kanal}] API üzerinden canlı yayın doğrulandı!`);
+    } else {
+      await tiktokKanalCanliDurumYaz(kanal, false);
+      console.log(`⏳ [@${kanal}] Yayın bekleniyor (${err.message})`);
+    }
   });
 
   conn.on("gift", data => {
@@ -635,7 +683,14 @@ async function senkronDongusu() {
     kanalaBaglan(kanal);
     const kayit = aktifBaglantilar.get(kanal);
     if (kayit && kayit.bagli) {
-      tiktokKanalCanliDurumYaz(kanal, true);
+      // Refresh avatar every 10 minutes so TikTok CDN tokens stay valid
+      if ((Date.now() - (kayit.sonProfilMs || 0)) > 600000) {
+        kayit.sonProfilMs = Date.now();
+        const profil = await tiktokCanliOdaBilgisiSorgula(kanal, null);
+        await tiktokKanalCanliDurumYaz(kanal, true, profil);
+      } else {
+        await tiktokKanalCanliDurumYaz(kanal, true);
+      }
     }
   }
   for (const [kanal] of aktifBaglantilar) {
