@@ -1028,7 +1028,7 @@ ${oyuncuOzet}
 ${String(userMessage || "").slice(0, 400)}` }]
   });
 
-  const modeller = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"];
+  const modeller = ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-4-neon", "gemini-2.5-flash-lite"];
   let json = null;
   let sonHataDetay = "";
 
@@ -1045,7 +1045,7 @@ ${String(userMessage || "").slice(0, 400)}` }]
           contents,
           generationConfig: {
             temperature: 0.45,
-            maxOutputTokens: 420
+            maxOutputTokens: 1024
           }
         })
       });
@@ -1055,8 +1055,13 @@ ${String(userMessage || "").slice(0, 400)}` }]
         break;
       }
       const errTxt = await res.text().catch(() => "");
-      sonHataDetay = `HTTP ${res.status} (${modelAdi})`;
-      console.warn("[Gemini API Hatası]", sonHataDetay, errTxt.slice(0, 200));
+      let apiMsg = "";
+      try {
+        const parsedErr = JSON.parse(errTxt);
+        apiMsg = (parsedErr && parsedErr.error && parsedErr.error.message) ? String(parsedErr.error.message).slice(0, 140) : "";
+      } catch (e) {}
+      sonHataDetay = `HTTP ${res.status} (${modelAdi})${apiMsg ? ": " + apiMsg : ""}`;
+      console.warn("[Gemini API Hatası]", sonHataDetay);
       // If API key itself is invalid (400/403), don't retry other models
       if (res.status === 400 || res.status === 403) break;
     } catch (netErr) {
@@ -1068,7 +1073,7 @@ ${String(userMessage || "").slice(0, 400)}` }]
     return {
       ok: false,
       errorDetail: sonHataDetay,
-      reply: "⚠️ Yapay zeka servisi şu an yanıt veremedi (API anahtarı veya kota kontrol edilmeli). Acil konular için aşağıdan admine mesaj iletebilirsin. [ONERI_YONLENDIR]"
+      reply: `⚠️ Yapay zeka servisi şu an yanıt veremedi (${sonHataDetay || "API anahtarı veya kota kontrol edilmeli"}). Acil konular için aşağıdan admine mesaj iletebilirsin. [ONERI_YONLENDIR]`
     };
   }
   const cand = json && Array.isArray(json.candidates) && json.candidates[0];
