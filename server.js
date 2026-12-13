@@ -1,18 +1,418 @@
 /**
- * SAYI AVI - 7/24 ÇOKLU YAYINCI OTOMATİK TIKTOK LIVE SUNUCUSU
- * -----------------------------------------------------------
- * Yayıncılar oyunun içinden kullanıcı adlarını yazıp "Bağlantıyı Aç" dediğinde
- * Firestore'daki `tiktok_channels` koleksiyonuna aktif olarak düşerler.
- * Bu sunucu aktif olan tüm yayıncıların TikTok canlı yayınlarına otomatik bağlanır
- * ve gelen hediyeleri saniyesinde ilgili yayıncının oyununa aktarır.
+ * SAYI AVI - 7/24 ÇOKLU YAYINCI TIKTOK LIVE + BYNOGAME (STREAMLABS) OTOMATİK BAĞIŞ SUNUCUSU
+ * -----------------------------------------------------------------------------------------
+ * 1) Aktif yayıncıların TikTok canlı yayınlarına otomatik bağlanır ve gelen hediyeleri
+ *    gerçek TikTok görselleriyle (`giftPictureUrl`) birlikte oyuna aktarır.
+ * 2) TikTok'un resmi hediye kataloğunu Firestore `tiktok_channels/sys_gift_catalog` dokümanına senkronlar.
+ * 3) Streamlabs Socket API üzerinden ByNoGame bağışlarını canlı dinler; bağış açıklamasındaki
+ *    oyuncu rumuzunu (#uyeNo veya rumuz) eşleştirip otomatik 👑 Destekçi rozeti + makul rastgele
+ *    mağaza hediye paketi tanımlar.
  */
 
 const http = require("http");
+const ioClient = require("socket.io-client");
 const { WebcastPushConnection } = require("tiktok-live-connector");
 
 const PROJECT_ID = "elbeer-sayi-oyunu";
 const PORT = process.env.PORT || 3000;
 const aktifBaglantilar = new Map(); // kanal -> { conn, sonDenemeMs }
+let sonKatalogSenkronMs = 0;
+
+// Streamlabs / ByNoGame state
+let streamlabsSocket = null;
+let aktifStreamlabsToken = "";
+let streamlabsBagliMi = false;
+const islenenBagisIdSet = new Set();
+
+// Reasonable cosmetic reward pool (first 25 tiers so rewards stay balanced & fun)
+const BAGIS_KOZMETIK_HAVUZU = [
+  { tur: "cerceve", id: "gold", ad: "Altın Alev Çerçevesi" },
+  { tur: "cerceve", id: "neon-purple", ad: "Neon Mor Çerçevesi" },
+  { tur: "cerceve", id: "emerald", ad: "Zümrüt Aura Çerçevesi" },
+  { tur: "cerceve", id: "frame_006", ad: "Güneş Patlaması Halkası" },
+  { tur: "cerceve", id: "frame_007", ad: "Sakura Pembesi Halkası" },
+  { tur: "cerceve", id: "frame_008", ad: "Derin Okyanus Halkası" },
+  { tur: "cerceve", id: "frame_010", ad: "Kozmik Nebula Halkası" },
+  { tur: "cerceve", id: "frame_012", ad: "Yakut Ateşi Halkası" },
+  { tur: "isim", id: "cyan", ad: "Buz Mavisi İsim Rengi" },
+  { tur: "isim", id: "gold", ad: "Altın Sarısı İsim Rengi" },
+  { tur: "isim", id: "emerald", ad: "Zümrüt Yeşili İsim Rengi" },
+  { tur: "isim", id: "rose", ad: "Immortal Kızıl İsim Rengi" },
+  { tur: "isim", id: "name_007", ad: "Safir Kristal Parıltısı" },
+  { tur: "isim", id: "name_008", ad: "Kraliyet Altını Parıltısı" },
+  { tur: "isim", id: "name_013", ad: "Kutup Işığı Parıltısı" },
+  { tur: "unvan", id: "title_002", ad: "🎯 Keskin Avcı Unvanı" },
+  { tur: "unvan", id: "title_004", ad: "🎯 Korkusuz Avcı Unvanı" },
+  { tur: "unvan", id: "title_005", ad: "🎯 Efsane Avcı Unvanı" },
+  { tur: "unvan", id: "title_009", ad: "🎯 Altın Avcı Unvanı" },
+  { tur: "unvan", id: "title_010", ad: "🎯 Elmas Avcı Unvanı" },
+  { tur: "tema", id: "theme_002", ad: "Güneş Patlaması Arenası" },
+  { tur: "tema", id: "theme_004", ad: "Ejderha Nefesi Arenası" },
+  { tur: "tema", id: "theme_005", ad: "Buzul Mavisi Arenası" },
+  { tur: "efekt", id: "fx_002", ad: "Zümrüt Ormanı Patlaması" },
+  { tur: "efekt", id: "fx_004", ad: "Kozmik Nebula Patlaması" },
+  { tur: "efekt", id: "fx_008", ad: "Kraliyet Altını Patlaması" }
+];
+
+const BAGIS_JOKER_HAVUZU = [
+  { id: "ek_hak", ad: "❤️ +2 Ek Tahmin Hakkı" },
+  { id: "radar", ad: "📡 Sıcaklık Radarı" },
+  { id: "cifte", ad: "⚡ 2x Tur Çarpanı" }
+];
+
+function trNormalize(str) {
+  return String(str || "")
+    .replace(/İ/g, "i")
+    .replace(/I/g, "ı")
+    .toLowerCase()
+    .replace(/ş/g, "s")
+    .replace(/ğ/g, "g")
+    .replace(/ü/g, "u")
+    .replace(/ö/g, "o")
+    .replace(/ç/g, "c")
+    .replace(/ı/g, "i")
+    .trim();
+}
+
+function makulBagisPaketiOlustur(donorName, amount, currency, message) {
+  const tutar = Math.max(1, Number(amount || 10));
+  // Reasonable balanced store points (200p - 350p)
+  let puan = 200;
+  if (tutar >= 100) puan = 350;
+  else if (tutar >= 50) puan = 250;
+
+  const koz = BAGIS_KOZMETIK_HAVUZU[Math.floor(Math.random() * BAGIS_KOZMETIK_HAVUZU.length)];
+  const jok = BAGIS_JOKER_HAVUZU[Math.floor(Math.random() * BAGIS_JOKER_HAVUZU.length)];
+
+  return {
+    odulId: "bng_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
+    donorName: String(donorName || "Destekçi").slice(0, 40),
+    amount: tutar,
+    currency: String(currency || "TRY").slice(0, 8),
+    message: String(message || "").slice(0, 140),
+    puan,
+    kalkan: 1,
+    jokerId: jok.id,
+    jokerAd: jok.ad,
+    kozTur: koz.tur,
+    kozId: koz.id,
+    kozAd: koz.ad,
+    createdAtMs: Date.now()
+  };
+}
+
+async function streamlabsDurumFirestoreYaz(durumObj = {}) {
+  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_channels/sys_streamlabs_cfg?updateMask.fieldPaths=streamlabsBagli&updateMask.fieldPaths=streamlabsDurumYazi&updateMask.fieldPaths=streamlabsSonKontrolMs`;
+  const body = {
+    fields: {
+      streamlabsBagli: { booleanValue: !!durumObj.bagli },
+      streamlabsDurumYazi: { stringValue: String(durumObj.yazi || "") },
+      streamlabsSonKontrolMs: { integerValue: String(Date.now()) }
+    }
+  };
+  try {
+    await fetch(url, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+  } catch (e) {}
+}
+
+async function bagisLogFirestoreYaz(kayit) {
+  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_live/sys_donations/gifts`;
+  const body = {
+    fields: {
+      donorName: { stringValue: String(kayit.donorName || "Destekçi") },
+      amount: { stringValue: String(kayit.amount || "0") },
+      currency: { stringValue: String(kayit.currency || "TRY") },
+      message: { stringValue: String(kayit.message || "") },
+      eslesenUid: { stringValue: String(kayit.eslesenUid || "") },
+      eslesenRumuz: { stringValue: String(kayit.eslesenRumuz || "Eşleşmedi") },
+      paketOzet: { stringValue: String(kayit.paketOzet || "") },
+      createdAtMs: { integerValue: String(Date.now()) }
+    }
+  };
+  try {
+    await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+  } catch (e) {}
+}
+
+async function hedefOyuncuBul(message, donorName) {
+  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/leaderboard?pageSize=300`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const json = await res.json();
+    const docs = json.documents || [];
+    const oyuncular = docs.map(d => {
+      const nameParts = String(d.name || "").split("/");
+      const uid = nameParts[nameParts.length - 1] || "";
+      const f = d.fields || {};
+      const rumuz = (f.rumuz && f.rumuz.stringValue) || "";
+      const uyeNo = Number((f.uyeNo && f.uyeNo.integerValue) || 0);
+      const bekleyenBagisOdulJson = (f.bekleyenBagisOdulJson && f.bekleyenBagisOdulJson.stringValue) || "[]";
+      return { uid, rumuz, uyeNo, bekleyenBagisOdulJson };
+    }).filter(x => x.uid && x.rumuz);
+
+    const adayMetinler = [String(message || ""), String(donorName || "")].filter(Boolean);
+
+    for (const metin of adayMetinler) {
+      // 1) Check #uyeNo tag first (e.g., #1, #12)
+      const noEslesme = metin.match(/#(\d{1,6})\b/);
+      if (noEslesme) {
+        const hedefNo = parseInt(noEslesme[1], 10);
+        const byNo = oyuncular.find(o => o.uyeNo === hedefNo);
+        if (byNo) return byNo;
+      }
+
+      // 2) Check exact or substring rumuz match (longest rumuz first)
+      const normMetin = trNormalize(metin);
+      const siraliOyuncular = [...oyuncular].sort((a, b) => b.rumuz.length - a.rumuz.length);
+      for (const o of siraliOyuncular) {
+        const normRumuz = trNormalize(o.rumuz);
+        if (normRumuz.length >= 3 && normMetin.includes(normRumuz)) {
+          return o;
+        }
+      }
+    }
+    return null;
+  } catch (e) {
+    console.warn("[Oyuncu Arama Hatası]", e.message);
+    return null;
+  }
+}
+
+async function bynogameBagisIsle(donorName, amount, currency, message) {
+  const oyuncu = await hedefOyuncuBul(message, donorName);
+  if (!oyuncu) {
+    console.log(`⚠️ [ByNoGame Bağış] Eşleşen oyuncu bulunamadı -> Gönderen: ${donorName} | Tutar: ${amount} ${currency} | Not: "${message}"`);
+    await bagisLogFirestoreYaz({
+      donorName,
+      amount,
+      currency,
+      message,
+      eslesenUid: "",
+      eslesenRumuz: "Eşleşmedi (Not içinde rumuz bulunamadı)",
+      paketOzet: "Beklemede"
+    });
+    return;
+  }
+
+  const paket = makulBagisPaketiOlustur(donorName, amount, currency, message);
+  let mevcutListe = [];
+  try {
+    const parsed = JSON.parse(oyuncu.bekleyenBagisOdulJson || "[]");
+    if (Array.isArray(parsed)) mevcutListe = parsed;
+  } catch (e) {}
+  mevcutListe.push(paket);
+
+  const patchUrl = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/leaderboard/${encodeURIComponent(oyuncu.uid)}?updateMask.fieldPaths=destekci&updateMask.fieldPaths=bekleyenBagisOdulJson&updateMask.fieldPaths=sonBagisMs`;
+  const body = {
+    fields: {
+      destekci: { booleanValue: true },
+      bekleyenBagisOdulJson: { stringValue: JSON.stringify(mevcutListe.slice(-10)) },
+      sonBagisMs: { integerValue: String(Date.now()) }
+    }
+  };
+
+  try {
+    const res = await fetch(patchUrl, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    const paketOzet = `👑 Destekçi + ${paket.kozAd} + +${paket.puan}p + 🛡️1 + ${paket.jokerAd}`;
+    if (res.ok) {
+      console.log(`🎉 [BYNOGAME -> ${oyuncu.rumuz}] ${amount} ${currency} bağış işlendi! Ödül: ${paketOzet}`);
+      await bagisLogFirestoreYaz({
+        donorName,
+        amount,
+        currency,
+        message,
+        eslesenUid: oyuncu.uid,
+        eslesenRumuz: oyuncu.uyeNo > 0 ? `${oyuncu.rumuz} #${oyuncu.uyeNo}` : oyuncu.rumuz,
+        paketOzet
+      });
+    }
+  } catch (e) {
+    console.error("[ByNoGame Ödül Yazma Hatası]", e.message);
+  }
+}
+
+function streamlabsBaglan(token) {
+  const temizToken = String(token || "").trim();
+  if (!temizToken) {
+    if (streamlabsSocket) {
+      try { streamlabsSocket.disconnect(); } catch (e) {}
+      streamlabsSocket = null;
+    }
+    aktifStreamlabsToken = "";
+    streamlabsBagliMi = false;
+    return;
+  }
+
+  if (streamlabsSocket && aktifStreamlabsToken === temizToken) return;
+
+  if (streamlabsSocket) {
+    try { streamlabsSocket.disconnect(); } catch (e) {}
+    streamlabsSocket = null;
+  }
+
+  aktifStreamlabsToken = temizToken;
+  streamlabsBagliMi = false;
+  console.log("🔌 Streamlabs / ByNoGame Socket bağlantısı başlatılıyor...");
+
+  const sock = ioClient(`https://sockets.streamlabs.com?token=${encodeURIComponent(temizToken)}`, {
+    transports: ["websocket"],
+    reconnection: true,
+    reconnectionDelay: 5000
+  });
+  streamlabsSocket = sock;
+
+  sock.on("connect", () => {
+    streamlabsBagliMi = true;
+    console.log("✅ Streamlabs / ByNoGame canlı bağış hattına bağlanıldı!");
+    streamlabsDurumFirestoreYaz({
+      bagli: true,
+      yazi: "🟢 Streamlabs / ByNoGame Canlı Bağış Dinlemesi Aktif"
+    });
+  });
+
+  sock.on("disconnect", reason => {
+    streamlabsBagliMi = false;
+    console.log(`⚠️ Streamlabs bağlantısı kesildi (${reason || "disconnect"}). Yeniden bağlanılacak...`);
+    streamlabsDurumFirestoreYaz({
+      bagli: false,
+      yazi: `⚠️ Bağlantı kesildi (${reason || "yeniden deneniyor"})`
+    });
+  });
+
+  sock.on("connect_error", err => {
+    streamlabsBagliMi = false;
+    console.warn("❌ Streamlabs bağlantı hatası:", err.message || err);
+    streamlabsDurumFirestoreYaz({
+      bagli: false,
+      yazi: `❌ Bağlantı hatası: ${err.message || "Token geçersiz olabilir"}`
+    });
+  });
+
+  sock.on("event", async eventData => {
+    if (!eventData || eventData.type !== "donation") return;
+    if (eventData.for && eventData.for !== "streamlabs") return;
+
+    const mesajlar = Array.isArray(eventData.message) ? eventData.message : [eventData.message];
+    for (const m of mesajlar) {
+      if (!m) continue;
+      const evId = String(m.id || `${m.from || m.name}_${m.amount}_${m.message}`);
+      if (islenenBagisIdSet.has(evId)) continue;
+      islenenBagisIdSet.add(evId);
+      if (islenenBagisIdSet.size > 500) {
+        const ilk = islenenBagisIdSet.values().next().value;
+        islenenBagisIdSet.delete(ilk);
+      }
+
+      const donorName = m.from || m.name || "Destekçi";
+      const amount = Number(m.amount || 0);
+      const currency = m.currency || "TRY";
+      const message = m.message || "";
+      await bynogameBagisIsle(donorName, amount, currency, message);
+    }
+  });
+}
+
+async function streamlabsAyarKontrolEt() {
+  if (process.env.STREAMLABS_SOCKET_TOKEN) {
+    streamlabsBaglan(process.env.STREAMLABS_SOCKET_TOKEN);
+    return;
+  }
+  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_channels/sys_streamlabs_cfg`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const json = await res.json();
+    const f = json.fields || {};
+    const token = (f.socketToken && f.socketToken.stringValue || "").trim();
+    if (token) {
+      streamlabsBaglan(token);
+    }
+  } catch (e) {}
+}
+
+// =========================================================
+// TIKTOK LIVE CATALOG & MULTI-STREAMER CONNECTOR
+// =========================================================
+async function resmiKatalogFirestoreYaz(giftArray) {
+  if (!Array.isArray(giftArray) || !giftArray.length) return;
+  const temizListe = [];
+  const gorulen = new Set();
+
+  for (const g of giftArray) {
+    const name = String(g.name || g.giftName || "").trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (gorulen.has(key)) continue;
+    gorulen.add(key);
+
+    const coins = Math.max(1, Number(g.diamond_count || g.diamondCount || 1));
+    const imgUrl =
+      (g.image && Array.isArray(g.image.url_list) && g.image.url_list[0]) ||
+      (g.icon && Array.isArray(g.icon.url_list) && g.icon.url_list[0]) ||
+      g.giftPictureUrl ||
+      "";
+
+    temizListe.push({ n: name, c: coins, u: imgUrl });
+  }
+
+  if (!temizListe.length) return;
+  temizListe.sort((a, b) => a.c - b.c);
+
+  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_channels/sys_gift_catalog`;
+  const body = {
+    fields: {
+      isCatalog: { booleanValue: true },
+      aktif: { booleanValue: false },
+      count: { integerValue: String(temizListe.length) },
+      giftsJson: { stringValue: JSON.stringify(temizListe) },
+      updatedAtMs: { integerValue: String(Date.now()) }
+    }
+  };
+  try {
+    const res = await fetch(url, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    if (res.ok) {
+      sonKatalogSenkronMs = Date.now();
+      console.log(`🎁 Resmi TikTok hediye kataloğu güncellendi (${temizListe.length} hediye)!`);
+    }
+  } catch (err) {
+    console.warn("[Katalog Firestore Yazma Hatası]", err.message);
+  }
+}
+
+async function tiktokWebcastKatalogCek() {
+  try {
+    const res = await fetch("https://webcast.tiktok.com/webcast/gift/list/?aid=1988&app_language=tr-TR&region=TR", {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+      }
+    });
+    if (!res.ok) return;
+    const json = await res.json();
+    const gifts = (json && json.data && json.data.gifts) || [];
+    if (gifts.length) {
+      await resmiKatalogFirestoreYaz(gifts);
+    }
+  } catch (e) {
+    console.warn("[Webcast Katalog Çekme Uyarısı]", e.message);
+  }
+}
 
 async function firestoreAktifKanallariGetir() {
   const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_channels?pageSize=100`;
@@ -29,7 +429,6 @@ async function firestoreAktifKanallariGetir() {
       const kanal = (f.kanal && f.kanal.stringValue || "").trim().toLowerCase();
       const aktif = !!(f.aktif && f.aktif.booleanValue);
       const lastPingMs = Number(f.lastPingMs && f.lastPingMs.integerValue || 0);
-      // Son 90 saniye içinde oyunda canlı dinlemesi açık olan yayıncılar
       if (kanal && aktif && (simdi - lastPingMs) < 90000) {
         aktifler.push(kanal);
       }
@@ -41,13 +440,14 @@ async function firestoreAktifKanallariGetir() {
   }
 }
 
-async function hediyeOyunaGonder(kanal, sender, giftName, coins) {
+async function hediyeOyunaGonder(kanal, sender, giftName, coins, giftPictureUrl = "") {
   const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_live/${encodeURIComponent(kanal)}/gifts`;
   const body = {
     fields: {
       sender: { stringValue: String(sender || "Izleyici") },
       giftName: { stringValue: String(giftName || "Hediye") },
       coins: { integerValue: String(Math.max(1, Number(coins || 1))) },
+      giftPictureUrl: { stringValue: String(giftPictureUrl || "") },
       createdAtMs: { integerValue: String(Date.now()) }
     }
   };
@@ -74,9 +474,17 @@ function kanalaBaglan(kanal) {
   const kayit = { conn, bagli: false, sonDenemeMs: simdi };
   aktifBaglantilar.set(kanal, kayit);
 
-  conn.connect().then(() => {
+  conn.connect().then(async () => {
     kayit.bagli = true;
     console.log(`✅ [@${kanal}] TikTok yayınına otomatik bağlanıldı!`);
+    if ((Date.now() - sonKatalogSenkronMs) > 3600000 && typeof conn.fetchAvailableGifts === "function") {
+      try {
+        const avGifts = await conn.fetchAvailableGifts();
+        if (Array.isArray(avGifts) && avGifts.length) {
+          await resmiKatalogFirestoreYaz(avGifts);
+        }
+      } catch (e) {}
+    }
   }).catch(err => {
     kayit.bagli = false;
     console.log(`⏳ [@${kanal}] Yayın bekleniyor (${err.message})`);
@@ -89,7 +497,11 @@ function kanalaBaglan(kanal) {
     const toplamJeton = adet * tekJeton;
     const gonderen = data.uniqueId || data.nickname || "Izleyici";
     const hediyeAdi = data.giftName || "Hediye";
-    hediyeOyunaGonder(kanal, gonderen, hediyeAdi, toplamJeton);
+    const picUrl =
+      data.giftPictureUrl ||
+      (data.extendedGiftInfo && data.extendedGiftInfo.image && Array.isArray(data.extendedGiftInfo.image.url_list) && data.extendedGiftInfo.image.url_list[0]) ||
+      "";
+    hediyeOyunaGonder(kanal, gonderen, hediyeAdi, toplamJeton, picUrl);
   });
 
   conn.on("disconnected", () => {
@@ -120,16 +532,21 @@ async function senkronDongusu() {
   }
 }
 
+tiktokWebcastKatalogCek();
+setInterval(tiktokWebcastKatalogCek, 6 * 3600 * 1000);
 setInterval(senkronDongusu, 10000);
 senkronDongusu();
 
-// Render / Railway sağlık kontrolü (Health Check) için basit HTTP sunucusu
+streamlabsAyarKontrolEt();
+setInterval(streamlabsAyarKontrolEt, 15000);
+
 http.createServer((req, res) => {
   res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify({
     durum: "aktif",
-    dinlenenKanallar: Array.from(aktifBaglantilar.keys())
+    dinlenenKanallar: Array.from(aktifBaglantilar.keys()),
+    streamlabsBagli: streamlabsBagliMi
   }));
 }).listen(PORT, () => {
-  console.log(`🚀 Sayı Avı TikTok Bulut Sunucusu ${PORT} portunda çalışıyor...`);
+  console.log(`🚀 Sayı Avı Bulut Sunucusu (TikTok + ByNoGame/Streamlabs) ${PORT} portunda çalışıyor...`);
 });

@@ -1,12 +1,13 @@
 {
   "name": "sayi-avi-tiktok-bulut-sunucu",
-  "version": "1.0.0",
-  "description": "Sayı Avı için çoklu yayıncı otomatik TikTok Live dinleme sunucusu",
+  "version": "1.1.0",
+  "description": "Sayı Avı için 7/24 çoklu yayıncı TikTok Live + ByNoGame/Streamlabs otomatik bağış ödül sunucusu",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
+    "socket.io-client": "^2.4.0",
     "tiktok-live-connector": "^1.2.3"
   }
 }
