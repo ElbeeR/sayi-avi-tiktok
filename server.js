@@ -481,6 +481,86 @@ async function hediyeOyunaGonder(kanal, sender, giftName, coins, giftPictureUrl 
   }
 }
 
+async function tiktokProfilBilgisiGetir(kanal, state = null) {
+  let avatarUrl = "";
+  let displayName = "";
+
+  try {
+    const owner = (state && state.roomInfo && state.roomInfo.owner) || {};
+    avatarUrl =
+      (owner.avatar_large && Array.isArray(owner.avatar_large.url_list) && owner.avatar_large.url_list[0]) ||
+      (owner.avatar_medium && Array.isArray(owner.avatar_medium.url_list) && owner.avatar_medium.url_list[0]) ||
+      (owner.avatar_thumb && Array.isArray(owner.avatar_thumb.url_list) && owner.avatar_thumb.url_list[0]) ||
+      "";
+    displayName = String(owner.nickname || owner.display_id || "").trim();
+  } catch (e) {}
+
+  if (!avatarUrl) {
+    try {
+      const res = await fetch(`https://www.tiktok.com/@${encodeURIComponent(kanal)}`, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+          "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8"
+        }
+      });
+      if (res.ok) {
+        const html = await res.text();
+        const avMatch =
+          html.match(/"avatarLarger"\s*:\s*"([^"]+)"/) ||
+          html.match(/"avatarMedium"\s*:\s*"([^"]+)"/) ||
+          html.match(/"avatarThumb"\s*:\s*"([^"]+)"/) ||
+          html.match(/property="og:image"\s+content="([^"]+)"/);
+        if (avMatch && avMatch[1]) {
+          avatarUrl = avMatch[1].replace(/\\u002F/g, "/").replace(/&amp;/g, "&");
+        }
+        if (!displayName) {
+          const nickMatch = html.match(/"nickname"\s*:\s*"([^"]+)"/);
+          if (nickMatch && nickMatch[1]) {
+            displayName = nickMatch[1];
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  return {
+    avatarUrl: String(avatarUrl || ""),
+    displayName: String(displayName || kanal)
+  };
+}
+
+async function tiktokKanalCanliDurumYaz(kanal, yayindaMi, profil = null) {
+  const temizKanal = String(kanal || "").trim().toLowerCase();
+  if (!temizKanal) return;
+
+  const masks = ["yayindaMi", "liveUpdatedAtMs"];
+  const fields = {
+    yayindaMi: { booleanValue: !!yayindaMi },
+    liveUpdatedAtMs: { integerValue: String(Date.now()) }
+  };
+
+  if (profil && typeof profil === "object") {
+    if (profil.avatarUrl !== undefined) {
+      masks.push("avatarUrl");
+      fields.avatarUrl = { stringValue: String(profil.avatarUrl || "") };
+    }
+    if (profil.displayName !== undefined) {
+      masks.push("displayName");
+      fields.displayName = { stringValue: String(profil.displayName || temizKanal) };
+    }
+  }
+
+  const maskQuery = masks.map(m => `updateMask.fieldPaths=${encodeURIComponent(m)}`).join("&");
+  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_channels/${encodeURIComponent(temizKanal)}?${maskQuery}`;
+  try {
+    await fetch(url, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fields })
+    });
+  } catch (e) {}
+}
+
 function kanalaBaglan(kanal) {
   const mevcut = aktifBaglantilar.get(kanal);
   const simdi = Date.now();
@@ -490,9 +570,12 @@ function kanalaBaglan(kanal) {
   const kayit = { conn, bagli: false, sonDenemeMs: simdi };
   aktifBaglantilar.set(kanal, kayit);
 
-  conn.connect().then(async () => {
+  conn.connect().then(async state => {
     kayit.bagli = true;
     console.log(`✅ [@${kanal}] TikTok yayınına otomatik bağlanıldı!`);
+    const profil = await tiktokProfilBilgisiGetir(kanal, state);
+    await tiktokKanalCanliDurumYaz(kanal, true, profil);
+
     if ((Date.now() - sonKatalogSenkronMs) > 3600000 && typeof conn.fetchAvailableGifts === "function") {
       try {
         const avGifts = await conn.fetchAvailableGifts();
@@ -501,8 +584,9 @@ function kanalaBaglan(kanal) {
         }
       } catch (e) {}
     }
-  }).catch(err => {
+  }).catch(async err => {
     kayit.bagli = false;
+    await tiktokKanalCanliDurumYaz(kanal, false);
     console.log(`⏳ [@${kanal}] Yayın bekleniyor (${err.message})`);
   });
 
@@ -520,17 +604,26 @@ function kanalaBaglan(kanal) {
     hediyeOyunaGonder(kanal, gonderen, hediyeAdi, toplamJeton, picUrl);
   });
 
-  conn.on("disconnected", () => {
+  conn.on("streamEnd", async () => {
     kayit.bagli = false;
+    await tiktokKanalCanliDurumYaz(kanal, false);
+    console.log(`🏁 [@${kanal}] Canlı yayın sona erdi.`);
+  });
+
+  conn.on("disconnected", async () => {
+    kayit.bagli = false;
+    await tiktokKanalCanliDurumYaz(kanal, false);
     console.log(`🔌 [@${kanal}] Yayın bağlantısı kapandı.`);
   });
 }
 
-function kanalBaglantisiniKapat(kanal) {
+async function kanalBaglantisiniKapat(kanal) {
   const kayit = aktifBaglantilar.get(kanal);
-  if (!kayit) return;
-  try { kayit.conn.disconnect(); } catch (e) {}
-  aktifBaglantilar.delete(kanal);
+  if (kayit) {
+    try { kayit.conn.disconnect(); } catch (e) {}
+    aktifBaglantilar.delete(kanal);
+  }
+  await tiktokKanalCanliDurumYaz(kanal, false);
   console.log(`🛑 [@${kanal}] Dinleme durduruldu.`);
 }
 
@@ -540,10 +633,14 @@ async function senkronDongusu() {
 
   for (const kanal of aktifKanallar) {
     kanalaBaglan(kanal);
+    const kayit = aktifBaglantilar.get(kanal);
+    if (kayit && kayit.bagli) {
+      tiktokKanalCanliDurumYaz(kanal, true);
+    }
   }
   for (const [kanal] of aktifBaglantilar) {
     if (!aktifSet.has(kanal)) {
-      kanalBaglantisiniKapat(kanal);
+      await kanalBaglantisiniKapat(kanal);
     }
   }
 }
