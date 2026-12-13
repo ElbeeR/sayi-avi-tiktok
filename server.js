@@ -302,13 +302,33 @@ function streamlabsBaglan(token) {
   });
 
   sock.on("event", async eventData => {
-    if (!eventData || eventData.type !== "donation") return;
-    if (eventData.for && eventData.for !== "streamlabs") return;
+    if (!eventData) return;
+    console.log("📥 [Streamlabs Sinyali]", JSON.stringify({
+      type: eventData.type,
+      for: eventData.for || "",
+      message: eventData.message
+    }));
 
-    const mesajlar = Array.isArray(eventData.message) ? eventData.message : [eventData.message];
+    const isDonationType = eventData.type === "donation";
+    const mesajlar = Array.isArray(eventData.message)
+      ? eventData.message
+      : (eventData.message && typeof eventData.message === "object" ? [eventData.message] : []);
+
+    if (!isDonationType) {
+      // Check if an alert payload still carries donation fields (e.g., ByNoGame test alert)
+      const hasDonationFields = mesajlar.some(m => m && (m.amount !== undefined || m.formatted_amount !== undefined) && (m.from || m.name));
+      if (!hasDonationFields) return;
+    }
+
     for (const m of mesajlar) {
-      if (!m) continue;
-      const evId = String(m.id || `${m.from || m.name}_${m.amount}_${m.message}`);
+      if (!m || typeof m !== "object") continue;
+      const rawAmountStr = String(m.amount !== undefined ? m.amount : (m.formatted_amount || "10"));
+      const parsedAmount = parseFloat(rawAmountStr.replace(",", ".").replace(/[^0-9.]/g, "")) || 10;
+      const donorName = m.from || m.name || m.donor || "Destekçi";
+      const currency = m.currency || "TRY";
+      const message = m.message || m.body || "";
+      const evId = String(m.id || m._id || `${donorName}_${parsedAmount}_${message}_${Math.floor(Date.now() / 5000)}`);
+
       if (islenenBagisIdSet.has(evId)) continue;
       islenenBagisIdSet.add(evId);
       if (islenenBagisIdSet.size > 500) {
@@ -316,11 +336,7 @@ function streamlabsBaglan(token) {
         islenenBagisIdSet.delete(ilk);
       }
 
-      const donorName = m.from || m.name || "Destekçi";
-      const amount = Number(m.amount || 0);
-      const currency = m.currency || "TRY";
-      const message = m.message || "";
-      await bynogameBagisIsle(donorName, amount, currency, message);
+      await bynogameBagisIsle(donorName, parsedAmount, currency, message);
     }
   });
 }
