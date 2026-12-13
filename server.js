@@ -512,17 +512,23 @@ async function streamlabsAyarKontrolEt() {
     streamlabsBaglan(process.env.STREAMLABS_SOCKET_TOKEN);
     return;
   }
-  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_channels/sys_streamlabs_cfg`;
-  try {
-    const res = await fetch(url);
-    if (!res.ok) return;
-    const json = await res.json();
-    const f = json.fields || {};
-    const token = (f.socketToken && f.socketToken.stringValue || "").trim();
-    if (token) {
-      streamlabsBaglan(token);
-    }
-  } catch (e) {}
+  const adayUrls = [
+    `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/sys_private_cfg/secrets`,
+    `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_channels/sys_streamlabs_cfg`
+  ];
+  for (const url of adayUrls) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) continue;
+      const json = await res.json();
+      const f = json.fields || {};
+      const token = (f.socketToken && f.socketToken.stringValue || "").trim();
+      if (token) {
+        streamlabsBaglan(token);
+        return;
+      }
+    } catch (e) {}
+  }
 }
 
 // =========================================================
@@ -926,15 +932,21 @@ async function aiDestekAyarSenkron(force = false) {
   sonAiCfgKontrolMs = simdi;
 
   const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_channels/sys_ai_support_cfg`;
-  try {
-    const res = await fetch(url);
-    if (res.ok) {
-      const json = await res.json();
-      const f = json.fields || {};
-      const dbKey = (f.geminiApiKey && f.geminiApiKey.stringValue || "").trim();
-      if (dbKey) firestoreGeminiApiKey = dbKey;
-    }
-  } catch (e) {}
+  const secretUrl = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/sys_private_cfg/secrets`;
+  for (const cfgUrl of [secretUrl, url]) {
+    try {
+      const res = await fetch(cfgUrl);
+      if (res.ok) {
+        const json = await res.json();
+        const f = json.fields || {};
+        const dbKey = (f.geminiApiKey && f.geminiApiKey.stringValue || "").trim();
+        if (dbKey) {
+          firestoreGeminiApiKey = dbKey;
+          break;
+        }
+      }
+    } catch (e) {}
+  }
 
   const aktifKey = (process.env.GEMINI_API_KEY || firestoreGeminiApiKey || "").trim();
   const renderUrl = String(process.env.RENDER_EXTERNAL_URL || "").trim().replace(/\/+$/, "");
