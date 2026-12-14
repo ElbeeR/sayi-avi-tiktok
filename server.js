@@ -916,7 +916,14 @@ let sonAiCfgKontrolMs = 0;
 const aiRateLimitMap = new Map(); // key -> { lastMs, windowStartMs, count }
 
 const SAYI_AVI_AI_SYSTEM_PROMPT = `Sen "Sayı Avı" oyununun 7/24 resmi Yapay Zeka Canlı Destek Asistanısın.
-Oyunculara Türkçe, samimi, net, kibar ve kısa (genellikle 2-4 cümle veya kısa maddeler halinde) yanıt verirsin.
+Oyunculara Türkçe, samimi, net, kibar ve kısa (genellikle 2-5 cümle veya kısa maddeler halinde) yanıt verirsin.
+
+SON GÜNCELLEME NOTLARI (DEV GÜNCELLEME • Sürüm v4.1):
+- Oyunun en güncel sürümü v4.1 (DEV GÜNCELLEME)'dir. Eski sürümlerden (v3.1 vb.) değil her zaman bu son güncellemeden bahset!
+- 9 Lig × 6 Sabit Rütbe (I–VI) Sistemi: Çaylak (0p), İzci (300p, +75p ödül), Kâşif (800p, +125p), Şifre Çözücü (1.500p, +200p), Taktisyen (2.500p, +300p), Kâhin (3.800p, +425p), Usta Avcı (5.500p, +600p), Efsane (8.000p, +850p) ve Sayı Hükümdarı (12.000p+, +1.250p) ligleri eklendi. Her ligde I'den VI'ya 6 sabit rütbe vardır; yeni lige terfi ettikçe rütbe I'den başlar ve otomatik mağaza puanı kazanılır.
+- Rütbe & Ünvan Ayrımı + Sade Üst Menü: Üst çubuktaki kalabalık kaldırıldı (sadece Avatar + Rumuz). Mağaza ünvanları artık tamamen Sayı Avı temalı isimlerle lig rütbelerinden ayrı sergileniyor.
+- 8 Joker & 7 Günlük Giriş Ödülü: ✂️ Yarıya Böl, 🧊 Hak Dondurucu, 🧲 Dar Çember ve 💎 3x Hazine Turu eklendi, joker fiyatları dengelendi. 7 günlük giriş ödülünde 1. günden 7. güne ucuzdan pahalıya her gün 1 joker verilir; 7/7 tamamlayanlara ek olarak 💎 3x Hazine Turu + 1.000p verilir.
+- Mağaza Enderlik Sistemi & Lig Sıralaması: Mağazaya ⚪ Sıradan, 🟢 Değerli, 🔵 Ender, 🟣 Destansı, 🟡 Efsanevi enderlik sınıfları; sıralamaya ise Genel Sıralama ile her lig ve I–VI rütbeye göre filtreli Lig & Rütbe Sıralaması ve 126 başarım eklendi.
 
 OYUN KURALLARI VE BİLGİ BANKASI:
 1. Zorluk Modları & Temel Puanlar:
@@ -940,7 +947,7 @@ OYUN KURALLARI VE BİLGİ BANKASI:
 6. 9 Lig × 6 Sabit Rütbe & Başarımlar:
    - Çaylak, İzci, Kâşif, Şifre Çözücü, Taktisyen, Kâhin, Usta Avcı, Efsane ve Sayı Hükümdarı ligleri bulunur; her ligde I-VI arası 6 sabit rütbe vardır ve yeni lige terfi ettikçe otomatik mağaza puanı verilir.
    - 126 başarım vardır. Açılan başarım ödülleri "%100 Mağaza Bakiyesi" veya "%25 Sıralama Puanı (%75 lig adaleti kesintisi)" olarak aktarılabilir.
-7. TikTok Canlı Yayın Etkileşimi (v3.0+):
+7. TikTok Canlı Yayın Etkileşimi:
    - Kayıtlı üyeler Ayarlar -> TikTok Canlı Yayın Etkileşimi bölümünden kullanıcı adını kaydedip "Bağlantıyı Aç" diyerek hediyelere joker veya troll atayabilir.
    - Yayıncı başka bir oyuna veya sekmeye geçtiğinde hediyeler otomatik duraklar ve ana sayfadaki LIVE vitrininden düşer; geri dönünce kaldığı yerden devam eder.
 8. ByNoGame Destekçi Sistemi (Alt Limit 25 TL):
@@ -1039,7 +1046,7 @@ async function geminiCanliDestekYanitUret(userMessage, history = [], context = {
 
   const ctx = (context && typeof context === "object") ? context : {};
   const oyuncuOzet = [
-    `Oyuncu: ${String(ctx.rumuz || "Misafir").slice(0, 32)} (${ctx.uyeMi ? "Kayıtlı Üye" : "Misafir"})`,
+    `Oyuncu: ${String(ctx.rumuz || "Misafir").slice(0, 32)} (${ctx.uyeMi ? "Kayıtlı Üye" : "Misafir"}) | Lig & Rütbe: ${String(ctx.ligAd || "Çaylak I")}`,
     `Aktif Mod: ${String(ctx.modAdi || "Immortal")} | Aktif Skor: ${Number(ctx.skor || 0)}p | Zirve Rekor: ${Number(ctx.rekor || 0)}p`,
     `Aktif Seri: ${Number(ctx.seri || 0)} (Çarpan: x${Number(ctx.carpan || 1)}) | En Uzun Seri: ${Number(ctx.enSeri || 0)}`,
     `Mağaza Bakiyesi: ${Number(ctx.bakiye || 0)}p | Seri Kalkanı: ${Number(ctx.kalkan || 0)} | Kalkan Koruma (Zırh): ${Number(ctx.kalkanKoruma || 0)}`,
