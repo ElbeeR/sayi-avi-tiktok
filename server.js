@@ -303,7 +303,7 @@ async function hedefOyuncuBul(message, donorName) {
 
     for (const metin of adayMetinler) {
       // 1) Check #uyeNo tag first (e.g., #1, #12)
-      const noEslesme = metin.match(/#(\d{1,6})/);
+      const noEslesme = metin.match(/#(\d{1,6})\b/);
       if (noEslesme) {
         const hedefNo = parseInt(noEslesme[1], 10);
         const byNo = oyuncular.find(o => o.uyeNo === hedefNo);
@@ -475,34 +475,61 @@ function streamlabsBaglan(token) {
       message: eventData.message
     }));
 
-    const isDonationType = eventData.type === "donation";
+    const evType = String(eventData.type || "").toLowerCase();
+    const isDonationType = evType === "donation";
+    const isAlertType = evType === "alertplaying" || evType === "custom";
     const mesajlar = Array.isArray(eventData.message)
       ? eventData.message
       : (eventData.message && typeof eventData.message === "object" ? [eventData.message] : []);
 
-    if (!isDonationType) {
-      // Check if an alert payload still carries donation fields (e.g., ByNoGame test alert)
-      const hasDonationFields = mesajlar.some(m => m && (m.amount !== undefined || m.formatted_amount !== undefined) && (m.from || m.name));
-      if (!hasDonationFields) return;
-    }
+    if (!isDonationType && !isAlertType) return;
 
     for (const m of mesajlar) {
       if (!m || typeof m !== "object") continue;
-      const rawAmountStr = String(m.amount !== undefined ? m.amount : (m.formatted_amount || "10"));
-      const parsedAmount = parseFloat(rawAmountStr.replace(",", ".").replace(/[^0-9.]/g, "")) || 10;
-      const donorName = m.from || m.name || m.donor || "Destekçi";
-      const currency = m.currency || "TRY";
-      const message = m.message || m.body || "";
-      const evId = String(m.id || m._id || `${donorName}_${parsedAmount}_${message}_${Math.floor(Date.now() / 5000)}`);
+      const subType = String(m.type || m.alert_type || "").toLowerCase();
+      const hasDonationFields =
+        isDonationType ||
+        subType === "donation" ||
+        m.amount !== undefined ||
+        m.formattedAmount !== undefined ||
+        m.formatted_amount !== undefined;
 
-      if (islenenBagisIdSet.has(evId)) continue;
-      islenenBagisIdSet.add(evId);
+      if (!hasDonationFields) continue;
+
+      const rawAmountCandidate =
+        m.amount !== undefined
+          ? m.amount
+          : (m.formattedAmount !== undefined
+            ? m.formattedAmount
+            : (m.formatted_amount !== undefined ? m.formatted_amount : ""));
+
+      let parsedAmount = parseFloat(String(rawAmountCandidate).replace(",", ".").replace(/[^0-9.]/g, ""));
+      if (!parsedAmount || isNaN(parsedAmount)) {
+        const msgNumMatch = String(m.message || "").match(/(\d+(?:[.,]\d+)?)\s*(?:TL|TRY|₺|USD|EUR)/i);
+        parsedAmount = msgNumMatch ? parseFloat(msgNumMatch[1].replace(",", ".")) : 0;
+      }
+
+      const donorName = String(m.from || m.name || m.donor || m.sender || "Destekçi").trim();
+      const rawFmt = String(m.formattedAmount || m.formatted_amount || m.currency || m.message || "").toUpperCase();
+      const currency = m.currency
+        ? String(m.currency).toUpperCase()
+        : (rawFmt.includes("USD") || rawFmt.includes("$") ? "USD" : (rawFmt.includes("EUR") || rawFmt.includes("€") ? "EUR" : "TRY"));
+
+      const userNote = String(m.userMessage || m.user_message || m.body || "").trim();
+      const mainMsg = String(m.message || "").trim();
+      const combinedNote = userNote && mainMsg && userNote !== mainMsg
+        ? `${userNote} (${mainMsg})`
+        : (userNote || mainMsg);
+
+      const dedupKey = `${trNormalize(donorName)}_${Math.round(parsedAmount || 0)}_${trNormalize(userNote || mainMsg)}_${Math.floor(Date.now() / 15000)}`;
+      if (islenenBagisIdSet.has(dedupKey)) continue;
+      islenenBagisIdSet.add(dedupKey);
       if (islenenBagisIdSet.size > 500) {
         const ilk = islenenBagisIdSet.values().next().value;
         islenenBagisIdSet.delete(ilk);
       }
 
-      await bynogameBagisIsle(donorName, parsedAmount, currency, message);
+      await bynogameBagisIsle(donorName, parsedAmount || 0, currency, combinedNote);
     }
   });
 }
