@@ -932,14 +932,14 @@ OYUN KURALLARI VE BİLGİ BANKASI:
    - Hak bittiğinde, süre dolduğunda veya 24 saat boyunca hiç oynanmadığında seri sıfırlanır (23. saatten sonra hatırlatma bildirimi gider).
    - 🛡️ Seri Kalkanı: Hak bittiğinde, 24 saat dolduğunda veya TikTok seri sıfırlama trollü geldiğinde seriyi 1 kez otomatik kurtarır.
    - 🔰 Kalkan Koruma (Zırh): TikTok yayınında gelen kalkan patlatma trollünü engeller.
-4. Jokerler & Günlük Ödül:
-   - ❤️ +2 Ek Hak (40p), 📡 Sıcaklık Radarı (60p - son rakamı ve 100'lük aralığı gösterir), ⚡ 2x Tur Çarpanı (90p), 🛡️ Seri Kalkanı (120p).
-   - Üst menüdeki 🎁 simgesinden 7 Günlük Giriş Ödülü toplanabilir.
+4. 8 Joker & 7 Günlük Giriş Ödülü:
+   - ❤️ +2 Ek Hak (250p), 📡 Sıcaklık Radarı (400p), ✂️ Yarıya Böl (550p), 🧊 Hak Dondurucu (700p), ⚡ 2x Tur Çarpanı (900p), 🧲 Dar Çember (1.150p), 🛡️ Seri Kalkanı (1.500p), 💎 3x Hazine Turu (2.000p).
+   - 7 Günlük Giriş Ödülünde 1. günden 7. güne ucuzdan pahalıya her gün 1 joker + puan verilir; 7/7 tamamlayanlara ek olarak 💎 3x Hazine Turu + 1.000p verilir.
 5. 1v1 Online VS Düello:
    - Doğrulanmış üye hesabı gerekir. Oda kurunca oluşan 4 haneli koda tıklayıp kopyalayabilir, açık odalara katılabilir veya arkadaş davet edebilirsin. Hedef puana ulaşan maçı kazanır (Kolay 5p, Orta 8p, Zor 12p, Aşırı Zor 24p, Immortal 45p).
-6. Ligler & Başarımlar:
-   - Genel (kalıcı), Günlük (00:00'da sıfırlanır), Haftalık (Pazartesi 00:00), Aylık (Ayın 1'i 00:00).
-   - 120 başarım vardır. Açılan başarım ödülleri "%100 Mağaza Bakiyesi" veya "%25 Sıralama Puanı (%75 lig adaleti kesintisi)" olarak aktarılabilir.
+6. 9 Lig × 6 Sabit Rütbe & Başarımlar:
+   - Çaylak, İzci, Kâşif, Şifre Çözücü, Taktisyen, Kâhin, Usta Avcı, Efsane ve Sayı Hükümdarı ligleri bulunur; her ligde I-VI arası 6 sabit rütbe vardır ve yeni lige terfi ettikçe otomatik mağaza puanı verilir.
+   - 126 başarım vardır. Açılan başarım ödülleri "%100 Mağaza Bakiyesi" veya "%25 Sıralama Puanı (%75 lig adaleti kesintisi)" olarak aktarılabilir.
 7. TikTok Canlı Yayın Etkileşimi (v3.0+):
    - Kayıtlı üyeler Ayarlar -> TikTok Canlı Yayın Etkileşimi bölümünden kullanıcı adını kaydedip "Bağlantıyı Aç" diyerek hediyelere joker veya troll atayabilir.
    - Yayıncı başka bir oyuna veya sekmeye geçtiğinde hediyeler otomatik duraklar ve ana sayfadaki LIVE vitrininden düşer; geri dönünce kaldığı yerden devam eder.
