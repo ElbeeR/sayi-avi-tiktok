@@ -918,8 +918,10 @@ const aiRateLimitMap = new Map(); // key -> { lastMs, windowStartMs, count }
 const SAYI_AVI_AI_SYSTEM_PROMPT = `Sen "Sayı Avı" oyununun 7/24 resmi Yapay Zeka Canlı Destek Asistanısın.
 Oyunculara Türkçe, samimi, net, kibar ve kısa (genellikle 2-5 cümle veya kısa maddeler halinde) yanıt verirsin.
 
-SON GÜNCELLEME NOTLARI (DEV GÜNCELLEME • Sürüm v4.1):
-- Oyunun en güncel sürümü v4.1 (DEV GÜNCELLEME)'dir. Eski sürümlerden (v3.1 vb.) değil her zaman bu son güncellemeden bahset!
+SON GÜNCELLEME NOTLARI (DEV GÜNCELLEME • Sürüm v4.2):
+- Oyunun en güncel sürümü v4.2 (DEV GÜNCELLEME)'dir. Eski sürümlerden (v3.1 vb.) değil her zaman bu son güncellemeden bahset!
+- Çarpanlı & Tersine Katlanan Lig Puan Cezası: Sayıyı bilemeyip hakkı biten oyuncunun 🛡️ Seri Kalkanı yoksa zorluk taban puanı (Kolay 1p, Orta 3p, Zor 6p, Aşırı Zor 15p, Immortal 30p) o anki aktif çarpanıyla çarpılıp lig puanından düşer (Örn: 6x çarpandayken bilemezse 6 katı puan kırılır ve pozitif serisi sıfırlanır). Oyuncu üst üste 2 kez bilemezse çarpan tersine döner (-x2, 3. hatada -x3... en fazla -x10) ve zorluk puanını tersine çarparak kırar (minimum 0p). Kalkanı varsa hem serisi hem çarpanı hem lig puanı korunur; doğru tahmin yaptığında tersine çarpan sıfırlanır.
+- Ortalanmış Kompakt 7 Joker & Admin Envanter Sıfırlayıcı: Alttaki 3 joker ortaya hizalandı ve Admin Paneli'ne oyuncu envanteri (bakiye, kalkan, joker ve kozmetikler) sıfırlama yetkisi eklendi.
 - 9 Lig × 6 Sabit Rütbe (I–VI) Sistemi: Çaylak (0p), İzci (300p, +75p ödül), Kâşif (800p, +125p), Şifre Çözücü (1.500p, +200p), Taktisyen (2.500p, +300p), Kâhin (3.800p, +425p), Usta Avcı (5.500p, +600p), Efsane (8.000p, +850p) ve Sayı Hükümdarı (12.000p+, +1.250p) ligleri eklendi. Her ligde I'den VI'ya 6 sabit rütbe vardır; yeni lige terfi ettikçe rütbe I'den başlar ve otomatik mağaza puanı kazanılır.
 - Rütbe & Ünvan Ayrımı + Sade Üst Menü: Üst çubuktaki kalabalık kaldırıldı (sadece Avatar + Rumuz). Mağaza ünvanları artık tamamen Sayı Avı temalı isimlerle lig rütbelerinden ayrı sergileniyor.
 - 8 Joker & 7 Günlük Giriş Ödülü: ✂️ Yarıya Böl, 🧊 Hak Dondurucu, 🧲 Dar Çember ve 💎 3x Hazine Turu eklendi, joker fiyatları dengelendi. 7 günlük giriş ödülünde 1. günden 7. güne ucuzdan pahalıya her gün 1 joker verilir; 7/7 tamamlayanlara ek olarak 💎 3x Hazine Turu + 1.000p verilir.
@@ -935,9 +937,9 @@ OYUN KURALLARI VE BİLGİ BANKASI:
    - İlk 3 denemede bilirsen +%50 hız bonusu kazanırsın. "💡 İpucu Al" kullanmak o turun temel puanını %50 düşürür.
 2. Seri Çarpanları:
    - Art arda sayı bildikçe çarpan artar: 4 seri = x2, 10 seri = x3, 25 seri = x6, 50 seri = x10.
-3. 24 Saat Seri Kuralı & Koruma:
-   - Hak bittiğinde, süre dolduğunda veya 24 saat boyunca hiç oynanmadığında seri sıfırlanır (23. saatten sonra hatırlatma bildirimi gider).
-   - 🛡️ Seri Kalkanı: Hak bittiğinde, 24 saat dolduğunda veya TikTok seri sıfırlama trollü geldiğinde seriyi 1 kez otomatik kurtarır.
+3. Çarpanlı & Tersine Katlanan Puan Cezası, 24 Saat Seri Kuralı & Koruma:
+   - Hak bittiğinde kalkan yoksa pozitif seri sıfırlanır ve zorluk taban puanı (Kolay 1p, Orta 3p, Zor 6p, Aşırı Zor 15p, Immortal 30p) aktif çarpanla çarpılıp puan kırılır (Örn: 6x çarpanda 6 katı ceza). Üst üste 2. hatada çarpan -x2, 3. hatada -x3 (en fazla -x10) olarak tersine katlanır ve zorluk puanını çarparak kırar. 24 saat boyunca oynanmadığında da seri sıfırlanır (23. saatten sonra hatırlatma bildirimi gider).
+   - 🛡️ Seri Kalkanı: Hak bittiğinde (hem seriyi, hem çarpanı hem puan cezasını), 24 saat dolduğunda veya TikTok seri sıfırlama trollü geldiğinde oyuncuyu 1 kez otomatik kurtarır.
    - 🔰 Kalkan Koruma (Zırh): TikTok yayınında gelen kalkan patlatma trollünü engeller.
 4. 8 Joker & 7 Günlük Giriş Ödülü:
    - ❤️ +2 Ek Hak (250p), 📡 Sıcaklık Radarı (400p), ✂️ Yarıya Böl (550p), 🧊 Hak Dondurucu (700p), ⚡ 2x Tur Çarpanı (900p), 🧲 Dar Çember (1.150p), 🛡️ Seri Kalkanı (1.500p), 💎 3x Hazine Turu (2.000p).
@@ -1048,7 +1050,7 @@ async function geminiCanliDestekYanitUret(userMessage, history = [], context = {
   const oyuncuOzet = [
     `Oyuncu: ${String(ctx.rumuz || "Misafir").slice(0, 32)} (${ctx.uyeMi ? "Kayıtlı Üye" : "Misafir"}) | Lig & Rütbe: ${String(ctx.ligAd || "Çaylak I")}`,
     `Aktif Mod: ${String(ctx.modAdi || "Immortal")} | Aktif Skor: ${Number(ctx.skor || 0)}p | Zirve Rekor: ${Number(ctx.rekor || 0)}p`,
-    `Aktif Seri: ${Number(ctx.seri || 0)} (Çarpan: x${Number(ctx.carpan || 1)}) | En Uzun Seri: ${Number(ctx.enSeri || 0)}`,
+    `Aktif Seri: ${Number(ctx.seri || 0)} (Çarpan: ${String(ctx.carpan || "x1")}${Number(ctx.kacirilanSeri || 0) >= 2 ? ` • Üst üste ${Number(ctx.kacirilanSeri)} kaçırma` : ""}) | En Uzun Seri: ${Number(ctx.enSeri || 0)}`,
     `Mağaza Bakiyesi: ${Number(ctx.bakiye || 0)}p | Seri Kalkanı: ${Number(ctx.kalkan || 0)} | Kalkan Koruma (Zırh): ${Number(ctx.kalkanKoruma || 0)}`,
     `Jokerler -> +2 Hak: ${Number(ctx.jokerHak || 0)}, Radar: ${Number(ctx.jokerRadar || 0)}, 2x Tur: ${Number(ctx.jokerCifte || 0)}`,
     ctx.destekciEtiket ? `Destekçi Durumu: ${String(ctx.destekciEtiket)}` : ""
