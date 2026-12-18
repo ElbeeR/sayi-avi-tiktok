@@ -9,12 +9,79 @@
  *    mağaza hediye paketi tanımlar.
  */
 
+const fs = require("fs");
 const http = require("http");
 const ioClient = require("socket.io-client");
+const admin = require("firebase-admin");
 const { WebcastPushConnection } = require("tiktok-live-connector");
 
 const PROJECT_ID = "elbeer-sayi-oyunu";
 const PORT = process.env.PORT || 3000;
+
+// =========================================================
+// FIREBASE ADMIN SDK INITIALIZATION
+// Desteklenen Render ortam değişkenleri / Secret File yolları:
+// 1) FIREBASE_SERVICE_ACCOUNT_JSON   (ham JSON metni)
+// 2) FIREBASE_SERVICE_ACCOUNT_BASE64 (base64 kodlanmış JSON)
+// 3) GOOGLE_APPLICATION_CREDENTIALS  (JSON dosya yolu)
+// 4) /etc/secrets/firebase-service-account.json (Render Secret File)
+// =========================================================
+let adminDb = null;
+function initFirebaseAdmin() {
+  try {
+    if (admin.apps && admin.apps.length) {
+      adminDb = admin.firestore();
+      return adminDb;
+    }
+
+    const rawJson = String(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || "").trim();
+    const rawB64 = String(process.env.FIREBASE_SERVICE_ACCOUNT_BASE64 || "").trim();
+    const renderSecretPath = "/etc/secrets/firebase-service-account.json";
+
+    if (rawJson) {
+      const credObj = JSON.parse(rawJson);
+      admin.initializeApp({
+        credential: admin.credential.cert(credObj),
+        projectId: credObj.project_id || PROJECT_ID
+      });
+    } else if (rawB64) {
+      const decoded = Buffer.from(rawB64, "base64").toString("utf8");
+      const credObj = JSON.parse(decoded);
+      admin.initializeApp({
+        credential: admin.credential.cert(credObj),
+        projectId: credObj.project_id || PROJECT_ID
+      });
+    } else if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+      admin.initializeApp({
+        credential: admin.credential.applicationDefault(),
+        projectId: PROJECT_ID
+      });
+    } else if (fs.existsSync(renderSecretPath)) {
+      const credObj = JSON.parse(fs.readFileSync(renderSecretPath, "utf8"));
+      admin.initializeApp({
+        credential: admin.credential.cert(credObj),
+        projectId: credObj.project_id || PROJECT_ID
+      });
+    } else {
+      console.warn(
+        "⚠️ [Firebase Admin] Service Account anahtarı bulunamadı! " +
+        "Render Environment Variables içine FIREBASE_SERVICE_ACCOUNT_JSON " +
+        "(veya Secret File olarak /etc/secrets/firebase-service-account.json) ekle."
+      );
+      return null;
+    }
+
+    adminDb = admin.firestore();
+    console.log("✅ [Firebase Admin] Firestore bağlantısı aktif!");
+    return adminDb;
+  } catch (err) {
+    console.error("❌ [Firebase Admin Başlatma Hatası]", err.message || err);
+    adminDb = null;
+    return null;
+  }
+}
+
+initFirebaseAdmin();
 const aktifBaglantilar = new Map(); // kanal -> { conn, sonDenemeMs }
 let sonKatalogSenkronMs = 0;
 
@@ -240,63 +307,49 @@ function makulBagisPaketiOlustur(donorName, amount, currency, message) {
 }
 
 async function streamlabsDurumFirestoreYaz(durumObj = {}) {
-  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_channels/sys_streamlabs_cfg?updateMask.fieldPaths=streamlabsBagli&updateMask.fieldPaths=streamlabsDurumYazi&updateMask.fieldPaths=streamlabsSonKontrolMs`;
-  const body = {
-    fields: {
-      streamlabsBagli: { booleanValue: !!durumObj.bagli },
-      streamlabsDurumYazi: { stringValue: String(durumObj.yazi || "") },
-      streamlabsSonKontrolMs: { integerValue: String(Date.now()) }
-    }
-  };
+  if (!adminDb) return;
   try {
-    await fetch(url, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
-    });
-  } catch (e) {}
+    await adminDb.doc("tiktok_channels/sys_streamlabs_cfg").set({
+      isStreamlabsCfg: true,
+      aktif: false,
+      streamlabsBagli: !!durumObj.bagli,
+      streamlabsDurumYazi: String(durumObj.yazi || ""),
+      streamlabsSonKontrolMs: Date.now()
+    }, { merge: true });
+  } catch (e) {
+    console.warn("[Streamlabs Durum Yazma Hatası]", e.message || e);
+  }
 }
 
 async function bagisLogFirestoreYaz(kayit) {
-  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_live/sys_donations/gifts`;
-  const body = {
-    fields: {
-      donorName: { stringValue: String(kayit.donorName || "Destekçi") },
-      amount: { stringValue: String(kayit.amount || "0") },
-      currency: { stringValue: String(kayit.currency || "TRY") },
-      message: { stringValue: String(kayit.message || "") },
-      eslesenUid: { stringValue: String(kayit.eslesenUid || "") },
-      eslesenRumuz: { stringValue: String(kayit.eslesenRumuz || "Eşleşmedi") },
-      paketOzet: { stringValue: String(kayit.paketOzet || "") },
-      createdAtMs: { integerValue: String(Date.now()) }
-    }
-  };
+  if (!adminDb) return;
   try {
-    await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
+    await adminDb.collection("tiktok_live").doc("sys_donations").collection("gifts").add({
+      donorName: String(kayit.donorName || "Destekçi"),
+      amount: String(kayit.amount || "0"),
+      currency: String(kayit.currency || "TRY"),
+      message: String(kayit.message || ""),
+      eslesenUid: String(kayit.eslesenUid || ""),
+      eslesenRumuz: String(kayit.eslesenRumuz || "Eşleşmedi"),
+      paketOzet: String(kayit.paketOzet || ""),
+      createdAtMs: Date.now()
     });
-  } catch (e) {}
+  } catch (e) {
+    console.warn("[Bağış Log Yazma Hatası]", e.message || e);
+  }
 }
 
 async function hedefOyuncuBul(message, donorName) {
-  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/leaderboard?pageSize=300`;
+  if (!adminDb) return null;
   try {
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const json = await res.json();
-    const docs = json.documents || [];
-    const oyuncular = docs.map(d => {
-      const nameParts = String(d.name || "").split("/");
-      const uid = nameParts[nameParts.length - 1] || "";
-      const f = d.fields || {};
-      const rumuz = (f.rumuz && f.rumuz.stringValue) || "";
-      const uyeNo = Number((f.uyeNo && f.uyeNo.integerValue) || 0);
-      const destekciKademe = Number((f.destekciKademe && f.destekciKademe.integerValue) || 0);
-      const toplamBagisTL = Number((f.toplamBagisTL && f.toplamBagisTL.integerValue) || 0);
-      const bekleyenBagisOdulJson = (f.bekleyenBagisOdulJson && f.bekleyenBagisOdulJson.stringValue) || "[]";
-      return { uid, rumuz, uyeNo, destekciKademe, toplamBagisTL, bekleyenBagisOdulJson };
+    const snap = await adminDb.collection("leaderboard").get();
+    const oyuncular = snap.docs.map(d => {
+      const f = d.data() || {};
+      return {
+        uid: d.id,
+        rumuz: String(f.rumuz || ""),
+        uyeNo: Number(f.uyeNo || 0)
+      };
     }).filter(x => x.uid && x.rumuz);
 
     const adayMetinler = [String(message || ""), String(donorName || "")].filter(Boolean);
@@ -358,55 +411,56 @@ async function bynogameBagisIsle(donorName, amount, currency, message) {
     return;
   }
 
+  if (!adminDb) {
+    console.error("[ByNoGame Ödül Hatası] Firebase Admin aktif değil, ödül yazılamadı.");
+    return;
+  }
+
   const paket = makulBagisPaketiOlustur(donorName, tutarSayi, currency, message);
-  const yeniToplamBagis = Math.max(0, Number(oyuncu.toplamBagisTL || 0)) + Math.round(tutarSayi);
-  const toplamKademeCfg = bagisKademeBelirle(yeniToplamBagis);
-  const nihaiKademe = Math.max(Number(oyuncu.destekciKademe || 0), paket.kademe, toplamKademeCfg.kademe);
-  paket.nihaiKademe = nihaiKademe;
-  paket.nihaiRozetAd = bagisKademeBelirle(
-    nihaiKademe === 5 ? 500 : (nihaiKademe === 4 ? 250 : (nihaiKademe === 3 ? 100 : (nihaiKademe === 2 ? 50 : 25)))
-  ).rozetAd;
-
-  let mevcutListe = [];
-  try {
-    const parsed = JSON.parse(oyuncu.bekleyenBagisOdulJson || "[]");
-    if (Array.isArray(parsed)) mevcutListe = parsed;
-  } catch (e) {}
-  mevcutListe.push(paket);
-
-  const patchUrl = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/leaderboard/${encodeURIComponent(oyuncu.uid)}?updateMask.fieldPaths=destekci&updateMask.fieldPaths=destekciKademe&updateMask.fieldPaths=toplamBagisTL&updateMask.fieldPaths=bekleyenBagisOdulJson&updateMask.fieldPaths=sonBagisMs`;
-  const body = {
-    fields: {
-      destekci: { booleanValue: true },
-      destekciKademe: { integerValue: String(nihaiKademe) },
-      toplamBagisTL: { integerValue: String(yeniToplamBagis) },
-      bekleyenBagisOdulJson: { stringValue: JSON.stringify(mevcutListe.slice(-10)) },
-      sonBagisMs: { integerValue: String(Date.now()) }
-    }
-  };
+  const ref = adminDb.collection("leaderboard").doc(oyuncu.uid);
 
   try {
-    const res = await fetch(patchUrl, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
+    await adminDb.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const cur = snap.exists ? (snap.data() || {}) : {};
+      const yeniToplamBagis = Math.max(0, Number(cur.toplamBagisTL || 0)) + Math.round(tutarSayi);
+      const toplamKademeCfg = bagisKademeBelirle(yeniToplamBagis);
+      const nihaiKademe = Math.max(Number(cur.destekciKademe || 0), paket.kademe, toplamKademeCfg.kademe);
+      paket.nihaiKademe = nihaiKademe;
+      paket.nihaiRozetAd = bagisKademeBelirle(
+        nihaiKademe === 5 ? 500 : (nihaiKademe === 4 ? 250 : (nihaiKademe === 3 ? 100 : (nihaiKademe === 2 ? 50 : 25)))
+      ).rozetAd;
+
+      let mevcutListe = [];
+      try {
+        const parsed = JSON.parse(cur.bekleyenBagisOdulJson || "[]");
+        if (Array.isArray(parsed)) mevcutListe = parsed;
+      } catch (e) {}
+      mevcutListe.push(paket);
+
+      tx.set(ref, {
+        destekci: true,
+        destekciKademe: nihaiKademe,
+        toplamBagisTL: yeniToplamBagis,
+        bekleyenBagisOdulJson: JSON.stringify(mevcutListe.slice(-10)),
+        sonBagisMs: Date.now()
+      }, { merge: true });
     });
+
     const kozAdlari = (paket.kozList || []).map(k => k.ad).join(" + ");
     const paketOzet = `${paket.nihaiRozetAd} + ${kozAdlari} + +${paket.puan}p + 🛡️${paket.kalkan} + ${paket.jokerAd}`;
-    if (res.ok) {
-      console.log(`🎉 [BYNOGAME -> ${oyuncu.rumuz}] ${tutarSayi} ${currency} bağış işlendi! Ödül: ${paketOzet}`);
-      await bagisLogFirestoreYaz({
-        donorName,
-        amount: tutarSayi,
-        currency,
-        message,
-        eslesenUid: oyuncu.uid,
-        eslesenRumuz: oyuncu.uyeNo > 0 ? `${oyuncu.rumuz} #${oyuncu.uyeNo}` : oyuncu.rumuz,
-        paketOzet
-      });
-    }
+    console.log(`🎉 [BYNOGAME -> ${oyuncu.rumuz}] ${tutarSayi} ${currency} bağış işlendi! Ödül: ${paketOzet}`);
+    await bagisLogFirestoreYaz({
+      donorName,
+      amount: tutarSayi,
+      currency,
+      message,
+      eslesenUid: oyuncu.uid,
+      eslesenRumuz: oyuncu.uyeNo > 0 ? `${oyuncu.rumuz} #${oyuncu.uyeNo}` : oyuncu.rumuz,
+      paketOzet
+    });
   } catch (e) {
-    console.error("[ByNoGame Ödül Yazma Hatası]", e.message);
+    console.error("[ByNoGame Ödül Yazma Hatası]", e.message || e);
   }
 }
 
@@ -539,17 +593,12 @@ async function streamlabsAyarKontrolEt() {
     streamlabsBaglan(process.env.STREAMLABS_SOCKET_TOKEN);
     return;
   }
-  const adayUrls = [
-    `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/sys_private_cfg/secrets`,
-    `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_channels/sys_streamlabs_cfg`
-  ];
-  for (const url of adayUrls) {
+  if (!adminDb) return;
+  for (const path of ["sys_private_cfg/secrets", "tiktok_channels/sys_streamlabs_cfg"]) {
     try {
-      const res = await fetch(url);
-      if (!res.ok) continue;
-      const json = await res.json();
-      const f = json.fields || {};
-      const token = (f.socketToken && f.socketToken.stringValue || "").trim();
+      const snap = await adminDb.doc(path).get();
+      if (!snap.exists) continue;
+      const token = String((snap.data() || {}).socketToken || "").trim();
       if (token) {
         streamlabsBaglan(token);
         return;
@@ -586,28 +635,19 @@ async function resmiKatalogFirestoreYaz(giftArray) {
   if (!temizListe.length) return;
   temizListe.sort((a, b) => a.c - b.c);
 
-  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_channels/sys_gift_catalog`;
-  const body = {
-    fields: {
-      isCatalog: { booleanValue: true },
-      aktif: { booleanValue: false },
-      count: { integerValue: String(temizListe.length) },
-      giftsJson: { stringValue: JSON.stringify(temizListe) },
-      updatedAtMs: { integerValue: String(Date.now()) }
-    }
-  };
+  if (!adminDb) return;
   try {
-    const res = await fetch(url, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
-    });
-    if (res.ok) {
-      sonKatalogSenkronMs = Date.now();
-      console.log(`🎁 Resmi TikTok hediye kataloğu güncellendi (${temizListe.length} hediye)!`);
-    }
+    await adminDb.doc("tiktok_channels/sys_gift_catalog").set({
+      isCatalog: true,
+      aktif: false,
+      count: temizListe.length,
+      giftsJson: JSON.stringify(temizListe),
+      updatedAtMs: Date.now()
+    }, { merge: true });
+    sonKatalogSenkronMs = Date.now();
+    console.log(`🎁 Resmi TikTok hediye kataloğu güncellendi (${temizListe.length} hediye)!`);
   } catch (err) {
-    console.warn("[Katalog Firestore Yazma Hatası]", err.message);
+    console.warn("[Katalog Firestore Yazma Hatası]", err.message || err);
   }
 }
 
@@ -630,21 +670,18 @@ async function tiktokWebcastKatalogCek() {
 }
 
 async function firestoreAktifKanallariGetir() {
-  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_channels?pageSize=100`;
+  if (!adminDb) return [];
   try {
-    const res = await fetch(url);
-    if (!res.ok) return [];
-    const json = await res.json();
-    const docs = json.documents || [];
+    const snap = await adminDb.collection("tiktok_channels").where("aktif", "==", true).get();
     const simdi = Date.now();
     const aktifler = [];
 
-    for (const d of docs) {
-      const f = d.fields || {};
-      const kanal = (f.kanal && f.kanal.stringValue || "").trim().toLowerCase();
-      const aktif = !!(f.aktif && f.aktif.booleanValue);
-      const oyundaAktifMi = !!(f.oyundaAktifMi && f.oyundaAktifMi.booleanValue);
-      const oyunGorunurPingMs = Number(f.oyunGorunurPingMs && f.oyunGorunurPingMs.integerValue || 0);
+    for (const d of snap.docs) {
+      const f = d.data() || {};
+      const kanal = String(f.kanal || "").trim().toLowerCase();
+      const aktif = !!f.aktif;
+      const oyundaAktifMi = !!f.oyundaAktifMi;
+      const oyunGorunurPingMs = Number(f.oyunGorunurPingMs || 0);
       // Yayıncı doğrudan Sayı Avı oyununda aktifse dinle ve LIVE vitrininde göster (oyundan çıkınca duraklat)
       if (kanal && aktif && oyundaAktifMi && oyunGorunurPingMs > 0 && (simdi - oyunGorunurPingMs) < 75000) {
         aktifler.push(kanal);
@@ -652,33 +689,24 @@ async function firestoreAktifKanallariGetir() {
     }
     return aktifler;
   } catch (e) {
-    console.warn("[Firestore Okuma Hatası]", e.message);
+    console.warn("[Firestore Okuma Hatası]", e.message || e);
     return [];
   }
 }
 
 async function hediyeOyunaGonder(kanal, sender, giftName, coins, giftPictureUrl = "") {
-  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_live/${encodeURIComponent(kanal)}/gifts`;
-  const body = {
-    fields: {
-      sender: { stringValue: String(sender || "Izleyici") },
-      giftName: { stringValue: String(giftName || "Hediye") },
-      coins: { integerValue: String(Math.max(1, Number(coins || 1))) },
-      giftPictureUrl: { stringValue: String(giftPictureUrl || "") },
-      createdAtMs: { integerValue: String(Date.now()) }
-    }
-  };
+  if (!adminDb) return;
   try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
+    await adminDb.collection("tiktok_live").doc(String(kanal)).collection("gifts").add({
+      sender: String(sender || "Izleyici"),
+      giftName: String(giftName || "Hediye"),
+      coins: Math.max(1, Number(coins || 1)),
+      giftPictureUrl: String(giftPictureUrl || ""),
+      createdAtMs: Date.now()
     });
-    if (res.ok) {
-      console.log(`[HEDİYE -> @${kanal}] @${sender}: ${giftName} (${coins} jeton)`);
-    }
+    console.log(`[HEDİYE -> @${kanal}] @${sender}: ${giftName} (${coins} jeton)`);
   } catch (err) {
-    console.error(`[Gönderim Hatası @${kanal}]`, err.message);
+    console.error(`[Gönderim Hatası @${kanal}]`, err.message || err);
   }
 }
 
@@ -769,34 +797,23 @@ async function tiktokCanliOdaBilgisiSorgula(kanal, state = null) {
 
 async function tiktokKanalCanliDurumYaz(kanal, yayindaMi, profil = null) {
   const temizKanal = String(kanal || "").trim().toLowerCase();
-  if (!temizKanal) return;
+  if (!temizKanal || !adminDb) return;
 
-  const masks = ["yayindaMi", "liveUpdatedAtMs"];
-  const fields = {
-    yayindaMi: { booleanValue: !!yayindaMi },
-    liveUpdatedAtMs: { integerValue: String(Date.now()) }
+  const patch = {
+    yayindaMi: !!yayindaMi,
+    liveUpdatedAtMs: Date.now()
   };
 
   if (profil && typeof profil === "object") {
-    if (profil.avatarUrl) {
-      masks.push("avatarUrl");
-      fields.avatarUrl = { stringValue: String(profil.avatarUrl) };
-    }
-    if (profil.displayName) {
-      masks.push("displayName");
-      fields.displayName = { stringValue: String(profil.displayName) };
-    }
+    if (profil.avatarUrl) patch.avatarUrl = String(profil.avatarUrl);
+    if (profil.displayName) patch.displayName = String(profil.displayName);
   }
 
-  const maskQuery = masks.map(m => `updateMask.fieldPaths=${encodeURIComponent(m)}`).join("&");
-  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_channels/${encodeURIComponent(temizKanal)}?${maskQuery}`;
   try {
-    await fetch(url, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fields })
-    });
-  } catch (e) {}
+    await adminDb.collection("tiktok_channels").doc(temizKanal).set(patch, { merge: true });
+  } catch (e) {
+    console.warn(`[Kanal Durum Yazma Hatası @${temizKanal}]`, e.message || e);
+  }
 }
 
 function kanalaBaglan(kanal) {
@@ -915,32 +932,34 @@ let firestoreGeminiApiKey = "";
 let sonAiCfgKontrolMs = 0;
 const aiRateLimitMap = new Map(); // key -> { lastMs, windowStartMs, count }
 
-const SAYI_AVI_AI_SYSTEM_PROMPT = `Sen "Sayı Avı" oyununun 7/24 resmi Yapay Zeka Canlı Destek Asistanısın.
+const SAYI_AVI_AI_SYSTEM_PROMPT = `Sen "OyunKüp" oyun portalının (Sayı Avı v4.3 & Flappy Bird v1.0) 7/24 resmi Yapay Zeka Canlı Destek Asistanısın.
 Oyunculara Türkçe, samimi, net, kibar ve kısa (genellikle 2-5 cümle veya kısa maddeler halinde) yanıt verirsin.
 
-SON GÜNCELLEME NOTLARI (DEV GÜNCELLEME • Sürüm v4.3):
-- Oyunun en güncel sürümü v4.3 (DEV GÜNCELLEME)'dir. Eski sürümlerden (v3.1 vb.) değil her zaman bu son güncellemeden bahset!
-- Sıkılaştırılmış Tahmin Hakları (4–8 Hak) & Taktiksel Lig Dengesi: Lig rekabetini artırmak ve jokerleri daha stratejik hale getirmek için tüm zorluk modlarının tahmin hakları azaltıldı: Kolay 4 hak, Orta 5 hak, Zor 6 hak, Aşırı Zor 7 hak, Immortal 8 hak! Artık mesafe ipuçları ve ✂️ Yarıya Böl, 🧲 Dar Çember, 🧊 Hak Dondurucu, ❤️ +2 Ek Hak jokerleri ustalıkla kullanılmalıdır.
-- Çarpanlı & Tersine Katlanan Lig Puan Cezası: Sayıyı bilemeyip hakkı biten oyuncunun 🛡️ Seri Kalkanı yoksa zorluk taban puanı (Kolay 1p, Orta 3p, Zor 6p, Aşırı Zor 15p, Immortal 30p) o anki aktif çarpanıyla çarpılıp lig puanından düşer (Örn: 6x çarpandayken bilemezse 6 katı puan kırılır ve pozitif serisi sıfırlanır). Oyuncu üst üste 2 kez bilemezse çarpan tersine döner (-x2, 3. hatada -x3... en fazla -x10) ve zorluk puanını tersine çarparak kırar (minimum 0p). Kalkanı varsa hem serisi hem çarpanı hem lig puanı korunur; doğru tahmin yaptığında tersine çarpan sıfırlanır.
-- Ortalanmış Kompakt 7 Joker & Admin Envanter Sıfırlayıcı: Alttaki 3 joker ortaya hizalandı ve Admin Paneli'ne oyuncu envanteri (bakiye, kalkan, joker ve kozmetikler) sıfırlama yetkisi eklendi.
-- 9 Lig × 6 Sabit Rütbe (I–VI) Sistemi: Çaylak (0p), İzci (300p, +75p ödül), Kâşif (800p, +125p), Şifre Çözücü (1.500p, +200p), Taktisyen (2.500p, +300p), Kâhin (3.800p, +425p), Usta Avcı (5.500p, +600p), Efsane (8.000p, +850p) ve Sayı Hükümdarı (12.000p+, +1.250p) ligleri eklendi. Her ligde I'den VI'ya 6 sabit rütbe vardır; yeni lige terfi ettikçe rütbe I'den başlar ve otomatik mağaza puanı kazanılır.
-- Rütbe & Ünvan Ayrımı + Sade Üst Menü: Üst çubuktaki kalabalık kaldırıldı (sadece Avatar + Rumuz). Mağaza ünvanları artık tamamen Sayı Avı temalı isimlerle lig rütbelerinden ayrı sergileniyor.
-- 8 Joker & 7 Günlük Giriş Ödülü: ✂️ Yarıya Böl, 🧊 Hak Dondurucu, 🧲 Dar Çember ve 💎 3x Hazine Turu eklendi, joker fiyatları dengelendi. 7 günlük giriş ödülünde 1. günden 7. güne ucuzdan pahalıya her gün 1 joker verilir; 7/7 tamamlayanlara ek olarak 💎 3x Hazine Turu + 1.000p verilir.
-- Mağaza Enderlik Sistemi & Lig Sıralaması: Mağazaya ⚪ Sıradan, 🟢 Değerli, 🔵 Ender, 🟣 Destansı, 🟡 Efsanevi enderlik sınıfları; sıralamaya ise Genel Sıralama ile her lig ve I–VI rütbeye göre filtreli Lig & Rütbe Sıralaması ve 126 başarım eklendi.
+OYUNKÜP PORTALI (oyun-kup.netlify.app):
+- Siteye girişte önce Giriş Yap / Üye Ol / Misafir Olarak Devam Et paneli açılır; ardından "Hangi oyunumuzu oynamak istersiniz?" panelinden Sayı Avı veya Flappy Bird seçilir.
+- Her oyun bağımsız güncelleme ve sıralama sisteminde çalışır: Sayı Avı (v4.3, leaderboard, liveVersion) güncellendiğinde Flappy Bird (v1.0, scores_flappy, flappyLiveVersion) etkilenmez ve yenilenmez; tersi de geçerlidir.
+- Kayıtlı üye hesapları her iki oyunda da ortak çalışır; Flappy Bird'ün kendi ayrı Top 10 sıralaması vardır.
 
-OYUN KURALLARI VE BİLGİ BANKASI:
-1. Zorluk Modları & Temel Puanlar:
+SON GÜNCELLEME NOTLARI (Sayı Avı • Sürüm v4.3):
+- Oyunun en güncel sürümü v4.3'tür. Eski sürümlerden (v3.1, v4.1 vb.) değil her zaman v4.3'ten bahset!
+- Sıkılaştırılmış Tahmin Hakları (v4.3): Lig rekabeti için tüm zorluk modlarının hakları sıkılaştırıldı: Kolay 4 hak, Orta 5 hak, Zor 6 hak, Aşırı Zor 7 hak, Immortal 8 hak.
+- Çarpanlı & Tersine Katlanan Lig Puan Cezası (v4.2): Kalkan yoksa sayıyı bilemediğinde zorluk taban puanı aktif çarpanınla çarpılıp kırılır (Örn: 6x çarpandayken 6 katı puan düşer ve seri sıfırlanır). Üst üste 2+ kez bilemeyince çarpan tersine döner (-x2, -x3... -x10) ve zorluk puanını tersine çarparak kırar. Seri Kalkanı hem seriyi hem puanı korur.
+- 9 Lig × 6 Sabit Rütbe (I–VI), 8 Güçlü Joker, Enderlik Sistemi & 126 Başarım (v4.1): Çaylak → Sayı Hükümdarı ligleri, terfi mağaza puanı ödülleri ve Mağaza enderlik sınıfları (Sıradan → Efsanevi).
+
+SAYI AVI KURALLARI VE BİLGİ BANKASI:
+1. Zorluk Modları, Tahmin Hakları & Temel Puanlar (v4.3):
    - Kolay: 1-20 arası, 4 hak, +1p
    - Orta: 1-50 arası, 5 hak, +3p
    - Zor: 1-100 arası, 6 hak, +6p
    - Aşırı Zor: 1-500 arası, 7 hak, +15p
    - Immortal: 1-1000 arası, 8 hak, +30p
    - İlk 3 denemede bilirsen +%50 hız bonusu kazanırsın. "💡 İpucu Al" kullanmak o turun temel puanını %50 düşürür.
-2. Seri Çarpanları:
+2. Seri Çarpanları & Ters Çarpan:
    - Art arda sayı bildikçe çarpan artar: 4 seri = x2, 10 seri = x3, 25 seri = x6, 50 seri = x10.
-3. Çarpanlı & Tersine Katlanan Puan Cezası, 24 Saat Seri Kuralı & Koruma:
-   - Hak bittiğinde kalkan yoksa pozitif seri sıfırlanır ve zorluk taban puanı (Kolay 1p, Orta 3p, Zor 6p, Aşırı Zor 15p, Immortal 30p) aktif çarpanla çarpılıp puan kırılır (Örn: 6x çarpanda 6 katı ceza). Üst üste 2. hatada çarpan -x2, 3. hatada -x3 (en fazla -x10) olarak tersine katlanır ve zorluk puanını çarparak kırar. 24 saat boyunca oynanmadığında da seri sıfırlanır (23. saatten sonra hatırlatma bildirimi gider).
-   - 🛡️ Seri Kalkanı: Hak bittiğinde (hem seriyi, hem çarpanı hem puan cezasını), 24 saat dolduğunda veya TikTok seri sıfırlama trollü geldiğinde oyuncuyu 1 kez otomatik kurtarır.
+   - Kalkan olmadan üst üste 2+ kez bilemeyince ters çarpan devreye girer (-x2, -x3... -x10) ve zorluk taban puanı bu çarpanla düşülür.
+3. 24 Saat Seri Kuralı & Koruma:
+   - Hak bittiğinde, süre dolduğunda veya 24 saat boyunca hiç oynanmadığında seri sıfırlanır (23. saatten sonra hatırlatma bildirimi gider).
+   - 🛡️ Seri Kalkanı: Hak bittiğinde, 24 saat dolduğunda veya TikTok seri sıfırlama trollü geldiğinde seriyi ve puanı 1 kez otomatik kurtarır.
    - 🔰 Kalkan Koruma (Zırh): TikTok yayınında gelen kalkan patlatma trollünü engeller.
 4. 8 Joker & 7 Günlük Giriş Ödülü:
    - ❤️ +2 Ek Hak (250p), 📡 Sıcaklık Radarı (400p), ✂️ Yarıya Böl (550p), 🧊 Hak Dondurucu (700p), ⚡ 2x Tur Çarpanı (900p), 🧲 Dar Çember (1.150p), 🛡️ Seri Kalkanı (1.500p), 💎 3x Hazine Turu (2.000p).
@@ -948,7 +967,7 @@ OYUN KURALLARI VE BİLGİ BANKASI:
 5. 1v1 Online VS Düello:
    - Doğrulanmış üye hesabı gerekir. Oda kurunca oluşan 4 haneli koda tıklayıp kopyalayabilir, açık odalara katılabilir veya arkadaş davet edebilirsin. Hedef puana ulaşan maçı kazanır (Kolay 5p, Orta 8p, Zor 12p, Aşırı Zor 24p, Immortal 45p).
 6. 9 Lig × 6 Sabit Rütbe & Başarımlar:
-   - Çaylak, İzci, Kâşif, Şifre Çözücü, Taktisyen, Kâhin, Usta Avcı, Efsane ve Sayı Hükümdarı ligleri bulunur; her ligde I-VI arası 6 sabit rütbe vardır ve yeni lige terfi ettikçe otomatik mağaza puanı verilir.
+   - Çaylak (0p), İzci (300p), Kâşif (800p), Şifre Çözücü (1.500p), Taktisyen (2.500p), Kâhin (3.800p), Usta Avcı (5.500p), Efsane (8.000p) ve Sayı Hükümdarı (12.000p+).
    - 126 başarım vardır. Açılan başarım ödülleri "%100 Mağaza Bakiyesi" veya "%25 Sıralama Puanı (%75 lig adaleti kesintisi)" olarak aktarılabilir.
 7. TikTok Canlı Yayın Etkileşimi:
    - Kayıtlı üyeler Ayarlar -> TikTok Canlı Yayın Etkileşimi bölümünden kullanıcı adını kaydedip "Bağlantıyı Aç" diyerek hediyelere joker veya troll atayabilir.
@@ -958,8 +977,8 @@ OYUN KURALLARI VE BİLGİ BANKASI:
    - 🥉 Bronz (25-49 TL), 🥈 Gümüş (50-99 TL), 🥇 Altın (100-249 TL), 💎 Elmas (250-499 TL), 👑 Efsane (500+ TL).
 
 DAVRANIŞ KURALLARI:
-- Sadece Sayı Avı oyunu, hesap/oda/yayın özellikleri ve destek konularında yardımcı ol; oyun dışı alakasız istekleri nazikçe reddedip oyuna yönlendir.
-- Oyuncunun paylaşılan anlık hesap istatistiklerini (skor, seri, kalkan, joker, bakiye) sorusuna göre doğal biçimde kullan.
+- Sadece OyunKüp, Sayı Avı, Flappy Bird, hesap/oda/yayın özellikleri ve destek konularında yardımcı ol; oyun dışı alakasız istekleri nazikçe reddedip oyunlara yönlendir.
+- Oyuncunun paylaşılan anlık hesap istatistiklerini (skor, seri, çarpan, kalkan, tüm jokerler, bakiye) sorusuna göre doğal biçimde kullan.
 - Asla puan, kalkan veya yetki verdiğini iddia etme.
 - Eğer oyuncu bir hata (bug), eksik bağış/ödül veya hesap sorunu bildiriyorsa, çözüm adımlarını söyle ve cevabının en sonuna mutlaka [ONERI_YONLENDIR] etiketini ekle.`;
 
@@ -968,50 +987,40 @@ async function aiDestekAyarSenkron(force = false) {
   if (!force && (simdi - sonAiCfgKontrolMs) < 30000) return;
   sonAiCfgKontrolMs = simdi;
 
-  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/tiktok_channels/sys_ai_support_cfg`;
-  const secretUrl = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/sys_private_cfg/secrets`;
-  for (const cfgUrl of [secretUrl, url]) {
-    try {
-      const res = await fetch(cfgUrl);
-      if (res.ok) {
-        const json = await res.json();
-        const f = json.fields || {};
-        const dbKey = (f.geminiApiKey && f.geminiApiKey.stringValue || "").trim();
+  if (!process.env.GEMINI_API_KEY && adminDb) {
+    for (const path of ["sys_private_cfg/secrets", "tiktok_channels/sys_ai_support_cfg"]) {
+      try {
+        const snap = await adminDb.doc(path).get();
+        if (!snap.exists) continue;
+        const dbKey = String((snap.data() || {}).geminiApiKey || "").trim();
         if (dbKey) {
           firestoreGeminiApiKey = dbKey;
           break;
         }
-      }
-    } catch (e) {}
+      } catch (e) {}
+    }
   }
 
+  if (!adminDb) return;
   const aktifKey = (process.env.GEMINI_API_KEY || firestoreGeminiApiKey || "").trim();
   const renderUrl = String(process.env.RENDER_EXTERNAL_URL || "").trim().replace(/\/+$/, "");
 
-  const masks = ["aiAktif", "aiDurumYazi", "aiSonKontrolMs"];
-  const fields = {
-    aiAktif: { booleanValue: !!aktifKey },
-    aiDurumYazi: {
-      stringValue: aktifKey
-        ? "🟢 Gemini AI Canlı Destek Aktif (7/24 Hazır)"
-        : "⚠️ Gemini API Key bekleniyor (Render Env veya Admin Panel)"
-    },
-    aiSonKontrolMs: { integerValue: String(simdi) }
+  const patch = {
+    isAiCfg: true,
+    aktif: false,
+    aiAktif: !!aktifKey,
+    aiDurumYazi: aktifKey
+      ? "🟢 Gemini AI Canlı Destek Aktif (7/24 Hazır)"
+      : "⚠️ Gemini API Key bekleniyor (Render Env veya Admin Panel)",
+    aiSonKontrolMs: simdi
   };
+  if (renderUrl) patch.serverUrl = renderUrl;
 
-  if (renderUrl) {
-    masks.push("serverUrl");
-    fields.serverUrl = { stringValue: renderUrl };
-  }
-
-  const maskQuery = masks.map(m => `updateMask.fieldPaths=${encodeURIComponent(m)}`).join("&");
   try {
-    await fetch(`${url}?${maskQuery}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fields })
-    });
-  } catch (e) {}
+    await adminDb.doc("tiktok_channels/sys_ai_support_cfg").set(patch, { merge: true });
+  } catch (e) {
+    console.warn("[AI Durum Yazma Hatası]", e.message || e);
+  }
 }
 
 function aiRateLimitKontrol(clientKey) {
@@ -1048,12 +1057,15 @@ async function geminiCanliDestekYanitUret(userMessage, history = [], context = {
   }
 
   const ctx = (context && typeof context === "object") ? context : {};
+  const carpanMetni = (typeof ctx.carpan === "string" && ctx.carpan.trim())
+    ? ctx.carpan.trim()
+    : `x${Number(ctx.carpan || 1)}`;
   const oyuncuOzet = [
-    `Oyuncu: ${String(ctx.rumuz || "Misafir").slice(0, 32)} (${ctx.uyeMi ? "Kayıtlı Üye" : "Misafir"}) | Lig & Rütbe: ${String(ctx.ligAd || "Çaylak I")}`,
+    `Sürüm: v${String(ctx.appVersion || "4.3")} | Oyuncu: ${String(ctx.rumuz || "Misafir").slice(0, 32)} (${ctx.uyeMi ? "Kayıtlı Üye" : "Misafir"}) | Lig & Rütbe: ${String(ctx.ligAd || "Çaylak I")}`,
     `Aktif Mod: ${String(ctx.modAdi || "Immortal")} | Aktif Skor: ${Number(ctx.skor || 0)}p | Zirve Rekor: ${Number(ctx.rekor || 0)}p`,
-    `Aktif Seri: ${Number(ctx.seri || 0)} (Çarpan: ${String(ctx.carpan || "x1")}${Number(ctx.kacirilanSeri || 0) >= 2 ? ` • Üst üste ${Number(ctx.kacirilanSeri)} kaçırma` : ""}) | En Uzun Seri: ${Number(ctx.enSeri || 0)}`,
+    `Aktif Seri: ${Number(ctx.seri || 0)} (Çarpan: ${carpanMetni}) | En Uzun Seri: ${Number(ctx.enSeri || 0)} | Kaçırılan Seri: ${Number(ctx.kacirilanSeri || 0)}`,
     `Mağaza Bakiyesi: ${Number(ctx.bakiye || 0)}p | Seri Kalkanı: ${Number(ctx.kalkan || 0)} | Kalkan Koruma (Zırh): ${Number(ctx.kalkanKoruma || 0)}`,
-    `Jokerler -> +2 Hak: ${Number(ctx.jokerHak || 0)}, Radar: ${Number(ctx.jokerRadar || 0)}, 2x Tur: ${Number(ctx.jokerCifte || 0)}`,
+    `Jokerler -> +2 Hak: ${Number(ctx.jokerHak || 0)}, Radar: ${Number(ctx.jokerRadar || 0)}, Yarıya Böl: ${Number(ctx.jokerYariBol || 0)}, Dondur: ${Number(ctx.jokerHakDondur || 0)}, 2x Tur: ${Number(ctx.jokerCifte || 0)}, Dar Çember: ${Number(ctx.jokerDarCember || 0)}, 3x Hazine: ${Number(ctx.jokerUcluHazine || 0)}`,
     ctx.destekciEtiket ? `Destekçi Durumu: ${String(ctx.destekciEtiket)}` : ""
   ].filter(Boolean).join("\n");
 
@@ -1200,11 +1212,13 @@ http.createServer((req, res) => {
 
   res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify({
+    portal: "OyunKüp",
     durum: "aktif",
+    firebaseAdminAktif: !!adminDb,
     dinlenenKanallar: Array.from(aktifBaglantilar.keys()),
     streamlabsBagli: streamlabsBagliMi,
     aiDestekAktif: !!(process.env.GEMINI_API_KEY || firestoreGeminiApiKey)
   }));
 }).listen(PORT, () => {
-  console.log(`🚀 Sayı Avı Bulut Sunucusu (TikTok + ByNoGame + Gemini AI Destek) ${PORT} portunda çalışıyor...`);
+  console.log(`🚀 OyunKüp Bulut Sunucusu (Admin SDK + TikTok + ByNoGame + Gemini AI Destek) ${PORT} portunda çalışıyor...`);
 });
