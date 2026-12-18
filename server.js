@@ -12,14 +12,15 @@
 const fs = require("fs");
 const http = require("http");
 const ioClient = require("socket.io-client");
-const admin = require("firebase-admin");
+const { initializeApp, cert, applicationDefault, getApps } = require("firebase-admin/app");
+const { getFirestore } = require("firebase-admin/firestore");
 const { WebcastPushConnection } = require("tiktok-live-connector");
 
 const PROJECT_ID = "elbeer-sayi-oyunu";
 const PORT = process.env.PORT || 3000;
 
 // =========================================================
-// FIREBASE ADMIN SDK INITIALIZATION
+// FIREBASE ADMIN SDK INITIALIZATION (Modular API)
 // Desteklenen Render ortam değişkenleri / Secret File yolları:
 // 1) FIREBASE_SERVICE_ACCOUNT_JSON   (ham JSON metni)
 // 2) FIREBASE_SERVICE_ACCOUNT_BASE64 (base64 kodlanmış JSON)
@@ -29,8 +30,8 @@ const PORT = process.env.PORT || 3000;
 let adminDb = null;
 function initFirebaseAdmin() {
   try {
-    if (admin.apps && admin.apps.length) {
-      adminDb = admin.firestore();
+    if (getApps().length > 0) {
+      adminDb = getFirestore();
       return adminDb;
     }
 
@@ -38,28 +39,36 @@ function initFirebaseAdmin() {
     const rawB64 = String(process.env.FIREBASE_SERVICE_ACCOUNT_BASE64 || "").trim();
     const renderSecretPath = "/etc/secrets/firebase-service-account.json";
 
+    const parseCred = (txt) => {
+      const obj = JSON.parse(txt);
+      if (obj && typeof obj.private_key === "string") {
+        obj.private_key = obj.private_key.replace(/\\n/g, "\n");
+      }
+      return obj;
+    };
+
     if (rawJson) {
-      const credObj = JSON.parse(rawJson);
-      admin.initializeApp({
-        credential: admin.credential.cert(credObj),
+      const credObj = parseCred(rawJson);
+      initializeApp({
+        credential: cert(credObj),
         projectId: credObj.project_id || PROJECT_ID
       });
     } else if (rawB64) {
       const decoded = Buffer.from(rawB64, "base64").toString("utf8");
-      const credObj = JSON.parse(decoded);
-      admin.initializeApp({
-        credential: admin.credential.cert(credObj),
+      const credObj = parseCred(decoded);
+      initializeApp({
+        credential: cert(credObj),
         projectId: credObj.project_id || PROJECT_ID
       });
     } else if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
-      admin.initializeApp({
-        credential: admin.credential.applicationDefault(),
+      initializeApp({
+        credential: applicationDefault(),
         projectId: PROJECT_ID
       });
     } else if (fs.existsSync(renderSecretPath)) {
-      const credObj = JSON.parse(fs.readFileSync(renderSecretPath, "utf8"));
-      admin.initializeApp({
-        credential: admin.credential.cert(credObj),
+      const credObj = parseCred(fs.readFileSync(renderSecretPath, "utf8"));
+      initializeApp({
+        credential: cert(credObj),
         projectId: credObj.project_id || PROJECT_ID
       });
     } else {
@@ -71,7 +80,7 @@ function initFirebaseAdmin() {
       return null;
     }
 
-    adminDb = admin.firestore();
+    adminDb = getFirestore();
     console.log("✅ [Firebase Admin] Firestore bağlantısı aktif!");
     return adminDb;
   } catch (err) {
